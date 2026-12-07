@@ -1,3 +1,7 @@
+> 이 저장소에는 앱이 두 개 있습니다.
+> - **한마디 노트** (메모·일정·아이디어): 저장소 맨 위 폴더
+> - **루블 가계부** (스베르방크 문자 자동 정리): [`gagyebu/`](gagyebu/README.md) 폴더
+
 # 한마디 노트 🎤📝
 
 말하거나 적기만 하면 **메모 · 일정 · 아이디어**로 자동 정리하고, **소리 내어 읽어주는** 웹앱(PWA)입니다.
@@ -112,6 +116,7 @@ python3 -m http.server 8000
 ```bash
 node tests/parser.test.js                 # 한국어 날짜/분류 파서 테스트
 TZ=Asia/Seoul node tests/gcal.test.js     # 구글 캘린더 변환 테스트
+node tests/sber.test.js                   # 스베르방크 문자 해석 테스트 (가계부)
 ```
 
 ## 파일 구조

@@ -1,0 +1,18 @@
+{
+  "name": "루블 가계부",
+  "short_name": "가계부",
+  "description": "스베르방크 문자를 붙여넣거나 공유하면 날짜별·항목별로 자동 정리하는 가계부",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f6f8",
+  "theme_color": "#1d4ed8",
+  "lang": "ko",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }],
+  "share_target": {
+    "action": "./",
+    "method": "GET",
+    "params": { "title": "title", "text": "text" }
+  },
+  "shortcuts": [{ "name": "문자 붙여넣기", "url": "./?action=add" }]
+}

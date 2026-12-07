@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1d4ed8">
+  <title>루블 가계부</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <button id="prevMonth" class="nav" aria-label="이전 달">‹</button>
+    <h1 id="monthTitle">2026년 12월</h1>
+    <button id="nextMonth" class="nav" aria-label="다음 달">›</button>
+    <span class="spacer"></span>
+    <button id="speakBtn" class="icon-btn" title="이번 달 요약 듣기" aria-label="이번 달 요약 듣기">🔊</button>
+    <button id="settingsBtn" class="icon-btn" title="설정" aria-label="설정">⚙️</button>
+  </header>
+
+  <section class="summary" aria-label="이번 달 요약">
+    <div class="sum"><span class="lbl">지출</span><b id="sumExpense">0₽</b><small id="sumExpenseDiff"></small></div>
+    <div class="sum"><span class="lbl">수입</span><b id="sumIncome">0₽</b><small id="sumIncomeCount"></small></div>
+    <div class="sum"><span class="lbl">카드 잔액</span><b id="sumBalance">–</b><small id="sumBalanceAt"></small></div>
+  </section>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-view="list">일자별 내역</button>
+    <button class="tab" data-view="stats">항목별 분석</button>
+  </nav>
+
+  <main id="main"></main>
+
+  <button id="addBtn" class="fab" aria-label="추가">＋ 추가</button>
+
+  <!-- 추가: 문자 붙여넣기 / 직접 입력 -->
+  <dialog id="addDialog">
+    <div class="sheet">
+      <div class="seg" role="tablist">
+        <button class="seg-btn active" data-mode="sms">📩 문자 붙여넣기</button>
+        <button class="seg-btn" data-mode="manual">✍️ 직접 입력</button>
+      </div>
+
+      <div id="smsPane">
+        <p class="hint">900번 문자를 길게 눌러 <b>복사</b>한 뒤 붙여넣으세요. 여러 통도 한 번에 됩니다.</p>
+        <div class="row">
+          <button type="button" id="pasteBtn" class="soft">📋 붙여넣기</button>
+          <label class="inline">문자 받은 날 <input type="date" id="smsDate"></label>
+        </div>
+        <textarea id="smsText" rows="5" placeholder="Счёт карты MIR-5832 12:40 Покупка 545р ЯндексGo Баланс: 101 440.44р"></textarea>
+        <div id="smsPreview"></div>
+      </div>
+
+      <form id="manualPane" hidden>
+        <div class="seg small">
+          <button type="button" class="seg-btn active" data-kind="expense">지출</button>
+          <button type="button" class="seg-btn" data-kind="income">수입</button>
+        </div>
+        <div class="row">
+          <label class="grow">금액 (₽)<input id="mAmount" type="number" inputmode="decimal" step="0.01" min="0" required></label>
+          <button type="button" id="mMic" class="mic" aria-label="말로 입력">🎤</button>
+        </div>
+        <label>내용 / 가게<input id="mMerchant" placeholder="예) 점심, 시장, 택시"></label>
+        <label>항목<select id="mCategory"></select></label>
+        <div class="row">
+          <label class="grow">날짜<input id="mDate" type="date" required></label>
+          <label class="grow">시간<input id="mTime" type="time"></label>
+        </div>
+        <p class="hint">🎤를 누르고 "점심 350루블"처럼 말하면 금액과 내용이 채워져요.</p>
+      </form>
+
+      <div class="actions">
+        <button type="button" id="addCancel">닫기</button>
+        <span class="spacer"></span>
+        <button type="button" id="addSave" class="primary" disabled>저장</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 편집 -->
+  <dialog id="editDialog">
+    <div class="sheet">
+      <h2 id="editTitle">내역 수정</h2>
+      <p id="editRaw" class="raw"></p>
+      <div class="row">
+        <label class="grow">금액 (₽)<input id="eAmount" type="number" inputmode="decimal" step="0.01" min="0"></label>
+        <label class="grow">종류
+          <select id="eType">
+            <option value="expense">지출</option>
+            <option value="transfer_out">보낸 이체</option>
+            <option value="cash">현금 인출</option>
+            <option value="income">받은 돈</option>
+            <option value="salary">급여</option>
+            <option value="refund">환불</option>
+          </select>
+        </label>
+      </div>
+      <label>내용 / 가게<input id="eMerchant"></label>
+      <label>항목<select id="eCategory"></select></label>
+      <label class="check"><input type="checkbox" id="eLearn" checked> <span id="eLearnText">이 가게는 앞으로도 이 항목으로 분류</span></label>
+      <label>메모<input id="eMemo" placeholder="예) 친구 생일 선물"></label>
+      <div class="row">
+        <label class="grow">날짜<input id="eDate" type="date"></label>
+        <label class="grow">시간<input id="eTime" type="time"></label>
+      </div>
+      <div class="actions">
+        <button type="button" id="eDelete" class="danger">삭제</button>
+        <span class="spacer"></span>
+        <button type="button" id="eCancel">취소</button>
+        <button type="button" id="eSave" class="primary">저장</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 설정 -->
+  <dialog id="settingsDialog">
+    <div class="sheet">
+      <h2>설정</h2>
+      <h3>한 달 예산 (₽)</h3>
+      <p class="hint">비워두면 예산 없음. 항목별 분석 화면에 진행률이 표시됩니다.</p>
+      <div id="budgetList" class="budget-grid"></div>
+      <h3>데이터</h3>
+      <div class="actions wrap">
+        <button type="button" id="csvBtn">엑셀(CSV)로 내보내기</button>
+        <button type="button" id="backupBtn">백업 내보내기</button>
+        <button type="button" id="restoreBtn">백업 불러오기</button>
+        <input type="file" id="restoreFile" accept="application/json" hidden>
+      </div>
+      <p class="hint">데이터는 이 휴대폰의 브라우저에만 저장됩니다. 가끔 백업해 두세요.</p>
+      <div class="actions">
+        <button type="button" id="resetBtn" class="danger">전체 삭제</button>
+        <span class="spacer"></span>
+        <button type="button" id="settingsClose" class="primary">닫기</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script src="sber.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
