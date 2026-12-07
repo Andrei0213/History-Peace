@@ -15,6 +15,7 @@
   <header class="top">
     <h1>한마디 노트</h1>
     <div class="top-actions">
+      <button id="syncBtn" class="chip" title="구글 캘린더 동기화" hidden>☁️</button>
       <button id="briefBtn" class="chip" title="오늘 브리핑 듣기">🔊 브리핑</button>
       <button id="settingsBtn" class="icon-btn" title="설정" aria-label="설정">⚙️</button>
     </div>
@@ -101,6 +102,23 @@
         </select>
       </label>
       <label class="check"><input type="checkbox" id="speakReminder"> 알림을 소리 내어 읽기</label>
+      <fieldset class="gcal">
+        <legend>📆 Google 캘린더 연동</legend>
+        <p id="gcalStatus" class="status"></p>
+        <label>OAuth 클라이언트 ID
+          <input id="gcalClientId" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="check"><input type="checkbox" id="gcalAuto"> 일정을 저장하면 구글 캘린더에도 자동으로 넣기</label>
+        <label class="check"><input type="checkbox" id="gcalPull"> 구글 캘린더 일정도 앱에서 보기 (30일)</label>
+        <div class="dialog-actions wrap">
+          <button type="button" id="gcalConnect" class="primary">Google 연결</button>
+          <button type="button" id="gcalSyncNow">지금 동기화</button>
+          <button type="button" id="gcalPushAll">기존 일정 모두 보내기</button>
+          <button type="button" id="gcalDisconnect">연결 해제</button>
+        </div>
+        <p class="hint">구글 캘린더에 들어간 일정은 <b>앱을 닫아도 구글 캘린더 앱이 휴대폰으로 알림</b>을 보내줍니다.
+          클라이언트 ID가 없으면 일정 카드의 📆 버튼으로 하나씩 추가할 수 있어요. 설정 방법은 README를 참고하세요.</p>
+      </fieldset>
       <div class="dialog-actions wrap">
         <button type="button" id="exportBtn">백업 내보내기</button>
         <button type="button" id="importBtn">백업 불러오기</button>
@@ -114,7 +132,9 @@
 
   <div id="toast" class="toast" role="status" hidden></div>
 
+  <script src="config.js"></script>
   <script src="parser.js"></script>
+  <script src="gcal.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

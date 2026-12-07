@@ -13,7 +13,11 @@
   // ---------- 저장소 ----------
   let items = load(STORE_KEY, []);
   const settings = Object.assign(
-    { rate: 1, voice: '', remindBefore: 10, speakReminder: true },
+    {
+      rate: 1, voice: '', remindBefore: 10, speakReminder: true,
+      gcalClientId: (window.HANMADI_CONFIG && window.HANMADI_CONFIG.googleClientId) || '',
+      gcalAuto: true, gcalPull: true, gcalDeleteQueue: [],
+    },
     load(SETTINGS_KEY, {})
   );
   function load(key, fallback) {
@@ -102,6 +106,7 @@
       : `${TYPE_ICON[item.type]} ${TYPE_LABEL[item.type]} 저장됨`;
     toast(msg);
     if (view !== 'home' && view !== item.type) setView(item.type); else render();
+    if (item.type === 'schedule') syncItem(item);
   }
 
   function update(id, patch) {
@@ -110,13 +115,19 @@
     Object.assign(it, patch, { updatedAt: Date.now() });
     if ('text' in patch) it.tags = extractTags(it.text);
     save(); render();
+    if (['type', 'text', 'due', 'allDay', 'done'].some((k) => k in patch)) syncItem(it);
   }
   function remove(id) {
     const idx = items.findIndex((x) => x.id === id);
     if (idx < 0) return;
     const [removed] = items.splice(idx, 1);
     save(); render();
-    toast('삭제했어요 · 되돌리기', () => { items.splice(idx, 0, removed); save(); render(); });
+    if (removed.gcalId) queueDelete(removed.gcalId);
+    toast('삭제했어요 · 되돌리기', () => {
+      if (removed.gcalId) { removed.gcalId = null; removed.source = undefined; }
+      items.splice(idx, 0, removed); save(); render();
+      if (removed.type === 'schedule') syncItem(removed);
+    });
   }
 
   // ---------- 렌더링 ----------
@@ -207,6 +218,9 @@
     const meta = [];
     if (it.type === 'schedule') meta.push(`<span class="when">${esc(fmtWhen(it))}</span>`);
     if (view === 'home' && it.type !== 'schedule') meta.push(`${TYPE_ICON[it.type]} ${TYPE_LABEL[it.type]}`);
+    if (it.source === 'gcal') meta.push('<span class="badge-g">구글 캘린더</span>');
+    else if (it.gcalId) meta.push('<span class="badge-g" title="구글 캘린더에 저장됨">☁️ 동기화됨</span>');
+    else if (it.gcalPending) meta.push('☁️ 대기');
     if (it.pinned) meta.push('📌');
     meta.push(fmtAgo(it.createdAt));
     el.innerHTML = `
@@ -215,12 +229,18 @@
       <div class="actions">
         <button data-act="speak" title="읽어주기" aria-label="읽어주기">🔊</button>
         <button data-act="pin" title="고정" aria-label="고정">${it.pinned ? '📍' : '📌'}</button>
+        ${it.type === 'schedule' && it.due && !it.gcalId ? '<button data-act="gcal" title="구글 캘린더에 추가" aria-label="구글 캘린더에 추가">📆</button>' : ''}
       </div>`;
     const chk = el.querySelector('.check-btn');
     if (chk) chk.onclick = () => update(it.id, { done: !it.done });
     el.querySelector('.body').onclick = () => openEdit(it.id);
     el.querySelector('[data-act=speak]').onclick = () => speakItem(it);
     el.querySelector('[data-act=pin]').onclick = () => update(it.id, { pinned: !it.pinned });
+    const g = el.querySelector('[data-act=gcal]');
+    if (g) g.onclick = () => {
+      if (isLinked()) { it.gcalPending = true; save(); ensureTokenThenSync(); }
+      else window.open(GCal.templateUrl(it, TZ), '_blank', 'noopener');
+    };
     return el;
   }
 
@@ -382,6 +402,7 @@
     }
     update(editingId, patch);
     editingId = null;
+    if (isLinked() && !GCal.hasToken() && pendingCount()) ensureTokenThenSync();
   });
   $('#editDelete').onclick = () => { const id = editingId; editingId = null; $('#editDialog').close(); remove(id); };
 
@@ -391,6 +412,7 @@
     const now = Date.now();
     for (const it of items) {
       if (it.type !== 'schedule' || it.done || it.notified || !it.due || it.allDay) continue;
+      if (it.gcalId) continue; // 구글 캘린더가 알림을 보냄 (중복 방지)
       const due = new Date(it.due).getTime();
       const at = due - settings.remindBefore * 60000;
       if (now >= at && now < due + 30 * 60000) {
@@ -410,6 +432,161 @@
     if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
   }
 
+
+  // ---------- Google 캘린더 동기화 ----------
+  const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Seoul';
+  const isLinked = () => !!settings.gcalClientId && !!localStorage.getItem('hanmadi.gconsented');
+  const pendingCount = () => items.filter((i) => i.gcalPending).length + settings.gcalDeleteQueue.length;
+  let syncing = false;
+
+  function eventFor(it) {
+    const ev = GCal.buildEvent(it, { timeZone: TZ, remindMinutes: settings.remindBefore });
+    // 구글에서 가져온 일정은 원래 설명·알림을 건드리지 않고 제목/시간만 고침
+    return it.source === 'gcal' ? { summary: ev.summary, start: ev.start, end: ev.end } : ev;
+  }
+
+  async function syncItem(it) {
+    if (!isLinked()) return;
+    if (!settings.gcalAuto && !it.gcalId && !it.gcalPending) return;
+    const wants = it.type === 'schedule' && !!it.due;
+    if (!wants && !it.gcalId) { it.gcalPending = false; save(); return; }
+    if (!GCal.hasToken()) { it.gcalPending = true; save(); refreshSyncUi(); render(); return; }
+    try {
+      if (wants) {
+        if (it.gcalId) {
+          try { await GCal.patch(it.gcalId, eventFor(it)); }
+          catch (e) { if (e.status === 404 || e.status === 410) it.gcalId = null; else throw e; }
+        }
+        if (!it.gcalId) { const r = await GCal.insert(eventFor(it)); it.gcalId = r.id; it.source = undefined; }
+      } else {
+        await GCal.del(it.gcalId); it.gcalId = null; it.source = undefined;
+      }
+      it.gcalPending = false;
+    } catch (e) {
+      it.gcalPending = true;
+      if (e.status !== 401) toast('구글 캘린더 동기화 실패: ' + e.message);
+    }
+    save(); refreshSyncUi(); render();
+  }
+
+  function queueDelete(eventId) {
+    settings.gcalDeleteQueue.push(eventId); saveSettings();
+    if (GCal.hasToken()) flush(); else refreshSyncUi();
+  }
+
+  async function flush() {
+    if (!GCal.hasToken() || syncing) return;
+    syncing = true;
+    try {
+      for (const id of [...settings.gcalDeleteQueue]) {
+        try { await GCal.del(id); settings.gcalDeleteQueue = settings.gcalDeleteQueue.filter((x) => x !== id); saveSettings(); }
+        catch (e) { if (e.status === 401) break; }
+      }
+      for (const it of items.filter((i) => i.gcalPending)) await syncItem(it);
+    } finally { syncing = false; refreshSyncUi(); }
+  }
+
+  // 구글 캘린더 → 앱 (어제부터 30일)
+  async function pull() {
+    if (!settings.gcalPull || !GCal.hasToken()) return 0;
+    const from = dayStart(new Date()); from.setDate(from.getDate() - 1);
+    const to = new Date(from); to.setDate(to.getDate() + 31);
+    let evs;
+    try { evs = await GCal.list(from, to); }
+    catch (e) { if (e.status !== 401) toast('구글 캘린더를 읽지 못했어요: ' + e.message); refreshSyncUi(); return 0; }
+    const seen = new Set();
+    let added = 0;
+    for (const ev of evs) {
+      if (ev.status === 'cancelled' || !ev.start) continue;
+      seen.add(ev.id);
+      const ownId = ev.extendedProperties && ev.extendedProperties.private && ev.extendedProperties.private.hanmadiId;
+      const it = items.find((i) => i.gcalId === ev.id) || (ownId && items.find((i) => i.id === ownId));
+      const f = GCal.eventToFields(ev);
+      if (it) {
+        if (!it.gcalId) it.gcalId = ev.id;
+        // 구글 캘린더에서 시간을 옮기거나 제목을 바꿨으면 앱에도 반영
+        if (!it.gcalPending && Date.parse(ev.updated || 0) > it.updatedAt + 5000) {
+          const built = eventFor(it);
+          if (f.due !== it.due || f.allDay !== it.allDay) { it.due = f.due; it.allDay = f.allDay; it.notified = false; }
+          if (ev.summary && ev.summary !== built.summary) {
+            it.done = ev.summary.startsWith('✓ ');
+            it.text = ev.summary.replace(/^✓ /, ''); it.tags = extractTags(it.text);
+          }
+          it.updatedAt = Date.parse(ev.updated);
+        }
+        continue;
+      }
+      if (ownId) continue; // 앱에서 지운 일정
+      items.push({
+        id: uid(), type: 'schedule', text: f.text.replace(/^✓ /, ''), due: f.due, allDay: f.allDay,
+        done: f.text.startsWith('✓ '), pinned: false, tags: extractTags(f.text),
+        createdAt: Date.now(), updatedAt: Date.parse(ev.updated || 0) || Date.now(),
+        notified: false, source: 'gcal', gcalId: ev.id,
+      });
+      added++;
+    }
+    // 구글 캘린더에서 지워진 일정은 앱에서도 정리
+    items = items.filter((i) => !(i.gcalId && !i.gcalPending && !seen.has(i.gcalId) && i.due &&
+      new Date(i.due) >= from && new Date(i.due) < to));
+    save(); render(); refreshSyncUi();
+    return added;
+  }
+
+  // 버튼 클릭 등 사용자 동작 안에서 호출 (로그인 팝업이 막히지 않도록)
+  function ensureTokenThenSync(showResult) {
+    const go = () => flush().then(pull).then((n) => {
+      if (showResult) toast(n ? `구글 캘린더에서 ${n}개 일정을 가져왔어요.` : '구글 캘린더와 동기화했어요.');
+    });
+    if (GCal.hasToken()) return go();
+    return GCal.connect().then(() => { refreshSyncUi(); return go(); })
+      .catch((e) => { toast(e.message); refreshSyncUi(); });
+  }
+
+  function refreshSyncUi() {
+    const btn = $('#syncBtn');
+    const linked = isLinked();
+    const n = pendingCount();
+    btn.hidden = !linked;
+    btn.classList.toggle('pending', linked && (n > 0 || !GCal.hasToken()));
+    btn.textContent = !GCal.hasToken() ? (n ? `☁️ 다시 연결 · ${n}` : '☁️ 다시 연결') : n ? `☁️ 대기 ${n}` : '☁️';
+    const st = $('#gcalStatus');
+    if (!st) return;
+    if (!settings.gcalClientId) { st.textContent = '클라이언트 ID를 입력하면 연결할 수 있어요.'; st.className = 'status'; }
+    else if (!linked) { st.textContent = '아직 연결되지 않았어요.'; st.className = 'status warn'; }
+    else if (!GCal.hasToken()) { st.textContent = '연결됨 · 로그인 만료 (다시 연결을 눌러주세요)'; st.className = 'status warn'; }
+    else { st.textContent = n ? `연결됨 · 보낼 항목 ${n}개 대기 중` : '✓ 연결됨 · 동기화 완료'; st.className = 'status ok'; }
+    $('#gcalSyncNow').disabled = $('#gcalPushAll').disabled = $('#gcalDisconnect').disabled = !linked;
+  }
+
+  $('#gcalClientId').onchange = (e) => {
+    settings.gcalClientId = e.target.value.trim(); saveSettings();
+    GCal.setup(settings.gcalClientId).catch((err) => toast(err.message)).finally(refreshSyncUi);
+  };
+  $('#gcalAuto').onchange = (e) => { settings.gcalAuto = e.target.checked; saveSettings(); };
+  $('#gcalPull').onchange = (e) => {
+    settings.gcalPull = e.target.checked; saveSettings();
+    if (!settings.gcalPull) { items = items.filter((i) => i.source !== 'gcal'); save(); render(); }
+  };
+  $('#gcalConnect').onclick = () => {
+    GCal.connect().then(() => { toast('구글 캘린더에 연결됐어요.'); refreshSyncUi(); return flush().then(pull); })
+      .catch((e) => toast(e.message));
+  };
+  $('#gcalSyncNow').onclick = () => ensureTokenThenSync(true);
+  $('#gcalPushAll').onclick = () => {
+    const targets = items.filter((i) => i.type === 'schedule' && i.due && !i.gcalId && !i.done);
+    targets.forEach((i) => (i.gcalPending = true)); save();
+    toast(`${targets.length}개 일정을 구글 캘린더로 보낼게요.`);
+    ensureTokenThenSync();
+  };
+  $('#gcalDisconnect').onclick = () => {
+    GCal.disconnect();
+    items = items.filter((i) => i.source !== 'gcal');
+    items.forEach((i) => { i.gcalPending = false; });
+    settings.gcalDeleteQueue = []; saveSettings(); save(); render(); refreshSyncUi();
+    toast('구글 캘린더 연결을 해제했어요. (이미 들어간 일정은 구글 캘린더에 남아 있어요)');
+  };
+  $('#syncBtn').onclick = () => ensureTokenThenSync(true);
+
   // ---------- 토스트 ----------
   let toastTimer;
   function toast(msg, onClick) {
@@ -426,6 +603,10 @@
     $('#rate').value = settings.rate; $('#rateOut').textContent = settings.rate + 'x';
     $('#remindBefore').value = String(settings.remindBefore);
     $('#speakReminder').checked = settings.speakReminder;
+    $('#gcalClientId').value = settings.gcalClientId;
+    $('#gcalAuto').checked = settings.gcalAuto;
+    $('#gcalPull').checked = settings.gcalPull;
+    refreshSyncUi();
     loadVoices();
     $('#settingsDialog').showModal();
   }
@@ -469,6 +650,7 @@
     if (listening) rec.stop();
     addFromText($('#input').value);
     $('#input').value = ''; autoGrow(); updatePreview();
+    if (isLinked() && !GCal.hasToken() && pendingCount()) ensureTokenThenSync();
   };
   $('#input').addEventListener('input', () => { autoGrow(); updatePreview(); });
   $('#input').addEventListener('keydown', (e) => {
@@ -485,6 +667,16 @@
   if (params.get('view')) setView(params.get('view'));
 
   render();
+  refreshSyncUi();
+  if (settings.gcalClientId) {
+    GCal.setup(settings.gcalClientId)
+      .then(() => { if (GCal.hasToken()) return flush().then(pull); })
+      .catch(() => {})
+      .finally(refreshSyncUi);
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && GCal.hasToken()) flush().then(pull);
+  });
   checkReminders();
   setInterval(checkReminders, 20000);
   setInterval(render, 60000); // "방금/분 전" 갱신

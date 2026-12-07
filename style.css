@@ -176,3 +176,14 @@ dialog input, dialog select, dialog textarea {
   background: #111827; color: #fff; padding: 10px 16px; border-radius: 999px;
   font-size: .9rem; z-index: 20; max-width: 90vw; text-align: center;
 }
+
+fieldset.gcal {
+  border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 12px;
+  display: flex; flex-direction: column; gap: 10px; margin: 4px 0 0;
+}
+fieldset.gcal legend { font-weight: 700; font-size: .9rem; padding: 0 4px; }
+.status { margin: 0; font-size: .85rem; font-weight: 600; }
+.status.ok { color: #16a34a; }
+.status.warn { color: var(--schedule); }
+.chip.pending { border-color: var(--schedule); color: var(--schedule); }
+.badge-g { color: #16a34a; }
