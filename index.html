@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#4f46e5">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>한마디 노트</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>한마디 노트</h1>
+    <div class="top-actions">
+      <button id="briefBtn" class="chip" title="오늘 브리핑 듣기">🔊 브리핑</button>
+      <button id="settingsBtn" class="icon-btn" title="설정" aria-label="설정">⚙️</button>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-view="home">오늘</button>
+    <button class="tab" data-view="memo">메모</button>
+    <button class="tab" data-view="schedule">일정</button>
+    <button class="tab" data-view="idea">아이디어</button>
+  </nav>
+
+  <div class="search-wrap">
+    <input id="search" type="search" placeholder="검색 (내용, #태그)" autocomplete="off">
+  </div>
+
+  <main id="list" aria-live="polite"></main>
+
+  <!-- 빠른 입력 바 -->
+  <footer class="composer">
+    <div class="type-picker" role="radiogroup" aria-label="저장 종류">
+      <button class="type active" data-type="auto">자동</button>
+      <button class="type" data-type="memo">📝 메모</button>
+      <button class="type" data-type="schedule">📅 일정</button>
+      <button class="type" data-type="idea">💡 아이디어</button>
+    </div>
+    <div id="preview" class="preview" hidden></div>
+    <form id="composeForm" class="compose-row">
+      <button type="button" id="micBtn" class="mic" aria-label="음성으로 입력">🎤</button>
+      <textarea id="input" rows="1" placeholder="말하거나 적어보세요. 예) 내일 오후 3시 치과"></textarea>
+      <button type="submit" class="send" aria-label="저장">저장</button>
+    </form>
+  </footer>
+
+  <!-- 편집 모달 -->
+  <dialog id="editDialog">
+    <form method="dialog" id="editForm">
+      <h2>편집</h2>
+      <label>종류
+        <select id="editType">
+          <option value="memo">📝 메모</option>
+          <option value="schedule">📅 일정</option>
+          <option value="idea">💡 아이디어</option>
+        </select>
+      </label>
+      <label>내용
+        <textarea id="editText" rows="5"></textarea>
+      </label>
+      <div id="editDueWrap">
+        <label>날짜
+          <input type="date" id="editDate">
+        </label>
+        <label>시간 (비우면 종일)
+          <input type="time" id="editTime">
+        </label>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" id="editDelete" class="danger">삭제</button>
+        <span class="spacer"></span>
+        <button value="cancel" formnovalidate>취소</button>
+        <button value="save" id="editSave" class="primary">저장</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 설정 모달 -->
+  <dialog id="settingsDialog">
+    <form method="dialog">
+      <h2>설정</h2>
+      <label>읽기 속도 <output id="rateOut"></output>
+        <input type="range" id="rate" min="0.5" max="2" step="0.1">
+      </label>
+      <label>목소리
+        <select id="voice"></select>
+      </label>
+      <label>일정 알림
+        <select id="remindBefore">
+          <option value="-1">끄기</option>
+          <option value="0">정각에</option>
+          <option value="5">5분 전</option>
+          <option value="10">10분 전</option>
+          <option value="30">30분 전</option>
+          <option value="60">1시간 전</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" id="speakReminder"> 알림을 소리 내어 읽기</label>
+      <div class="dialog-actions wrap">
+        <button type="button" id="exportBtn">백업 내보내기</button>
+        <button type="button" id="importBtn">백업 불러오기</button>
+        <input type="file" id="importFile" accept="application/json" hidden>
+        <span class="spacer"></span>
+        <button value="close" class="primary">닫기</button>
+      </div>
+      <p class="hint">데이터는 이 기기의 브라우저에만 저장됩니다. 기기를 바꿀 땐 백업을 이용하세요.</p>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script src="parser.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

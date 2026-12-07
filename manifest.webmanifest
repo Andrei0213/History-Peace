@@ -1,0 +1,19 @@
+{
+  "name": "한마디 노트 — 메모·일정·아이디어",
+  "short_name": "한마디 노트",
+  "description": "말하거나 적으면 메모·일정·아이디어로 자동 정리하고, 소리 내어 읽어주는 앱",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f7fb",
+  "theme_color": "#4f46e5",
+  "lang": "ko",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ],
+  "shortcuts": [
+    { "name": "음성으로 기록", "url": "./?action=voice" },
+    { "name": "일정 보기", "url": "./?view=schedule" },
+    { "name": "아이디어 보기", "url": "./?view=idea" }
+  ]
+}
