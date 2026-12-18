@@ -1,0 +1,12 @@
+{
+  "name": "호텔 예약 장부",
+  "short_name": "예약장부",
+  "description": "호텔 예약 신청·청구서·지불 지시·지불 증빙과 월 커미션 정산을 한곳에서 관리",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f6f6",
+  "theme_color": "#0f766e",
+  "lang": "ko",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f766e">
+  <title>호텔 예약 장부</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>호텔 예약 장부</h1>
+    <span class="spacer"></span>
+    <button id="settingsBtn" class="icon-btn" title="설정" aria-label="설정">⚙️</button>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-view="bookings">예약 진행</button>
+    <button class="tab" data-view="settle">월 커미션 정산</button>
+  </nav>
+
+  <div id="setupBanner" class="banner" hidden>
+    처음 쓰시면 ⚙️ 설정에서 호텔·부갈테르 메일 주소와 서명을 넣어주세요. 메일 문안에 자동으로 들어갑니다.
+  </div>
+
+  <main id="main"></main>
+
+  <button id="addBtn" class="fab" aria-label="새 예약">＋ 새 예약</button>
+
+  <!-- 예약 입력/수정 -->
+  <dialog id="bookingDialog">
+    <form class="sheet" id="bookingForm" method="dialog">
+      <h2 id="bTitle">새 예약</h2>
+      <label>투숙객 (영문, 여러 명이면 쉼표)<input id="bGuest" placeholder="LEE GILDONG" autocomplete="off"></label>
+      <div class="row">
+        <label class="grow">체크인<input id="bIn" type="date" required></label>
+        <label class="grow">체크아웃<input id="bOut" type="date" required></label>
+      </div>
+      <div class="row">
+        <label class="grow">객실료 / 1박 (₽)<input id="bRate" type="number" inputmode="decimal" min="0" step="1"></label>
+        <label class="grow">조식 / 1박 (₽)<input id="bBreakfast" type="number" inputmode="decimal" min="0" step="1" placeholder="없으면 0"></label>
+      </div>
+      <p id="bCalc" class="hint"></p>
+      <details id="bMore">
+        <summary>청구서 · 지불 정보</summary>
+        <div class="row">
+          <label class="grow">예약번호<input id="bNo" inputmode="numeric" placeholder="확정 메일·청구서의 번호"></label>
+          <label class="grow">청구서 번호<input id="bInvNo" placeholder="예) 1234567И"></label>
+        </div>
+        <div class="row">
+          <label class="grow">청구 금액 (₽)<input id="bInvTotal" type="number" inputmode="decimal" min="0" step="0.01"></label>
+          <label class="grow">청구서 날짜<input id="bInvAt" type="date"></label>
+        </div>
+        <label>청구서 입금 계좌 (Р/С)<input id="bAcc" inputmode="numeric" maxlength="20"></label>
+        <div class="row">
+          <label class="grow">신청서 보낸 날<input id="bReqAt" type="date"></label>
+          <label class="grow">지불 지시한 날<input id="bPayReqAt" type="date"></label>
+        </div>
+        <div class="row">
+          <label class="grow">지불 완료일<input id="bPaidAt" type="date"></label>
+          <label class="grow">지불증 번호 (ПП)<input id="bPayDoc"></label>
+        </div>
+        <label class="check"><input type="checkbox" id="bCancelled"> 취소된 예약 (정산에서 제외)</label>
+      </details>
+      <label>메모<input id="bMemo"></label>
+      <div id="bChecks"></div>
+      <div class="actions">
+        <button type="button" id="bDelete" class="danger">삭제</button>
+        <span class="spacer"></span>
+        <button type="button" id="bCancel">취소</button>
+        <button type="submit" id="bSave" class="primary">저장</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 청구서 넣기 -->
+  <dialog id="invoiceDialog">
+    <div class="sheet">
+      <h2>호텔 청구서 넣기</h2>
+      <p class="hint">호텔이 보낸 청구서 PDF를 고르면 번호·금액·계좌를 읽어 옵니다. 안 되면 PDF 글자를 복사해 붙여넣으세요.</p>
+      <div class="row">
+        <label class="soft file-btn">📄 PDF 고르기<input type="file" id="invFile" accept="application/pdf" multiple hidden></label>
+      </div>
+      <textarea id="invText" rows="4" placeholder="СЧЁТ № … от … / Всего к оплате: …"></textarea>
+      <div id="invPreview"></div>
+      <div class="actions">
+        <button type="button" id="invClose">닫기</button>
+        <span class="spacer"></span>
+        <button type="button" id="invApply" class="primary" disabled>예약에 반영</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 메일 문안 -->
+  <dialog id="mailDialog">
+    <div class="sheet">
+      <h2 id="mTitle">메일 문안</h2>
+      <label>받는 사람<input id="mTo" type="email"></label>
+      <label>제목<input id="mSubject"></label>
+      <label>내용<textarea id="mBody" rows="10"></textarea></label>
+      <p id="mHint" class="hint"></p>
+      <div class="actions wrap">
+        <button type="button" id="mGmail" class="soft">Gmail에서 열기</button>
+        <button type="button" id="mMailto" class="soft">메일 앱에서 열기</button>
+        <button type="button" id="mCopy" class="soft">복사</button>
+      </div>
+      <div class="actions">
+        <button type="button" id="mClose">닫기</button>
+        <span class="spacer"></span>
+        <button type="button" id="mDone" class="primary">보냈어요</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 지불 완료 -->
+  <dialog id="paidDialog">
+    <div class="sheet">
+      <h2>지불 완료 기록</h2>
+      <p id="pWho" class="hint"></p>
+      <div class="row">
+        <label class="grow">지불일<input id="pDate" type="date"></label>
+        <label class="grow">지불증 번호 (ПП)<input id="pDoc" placeholder="예) 203"></label>
+      </div>
+      <div class="actions">
+        <button type="button" id="pClose">취소</button>
+        <span class="spacer"></span>
+        <button type="button" id="pSave" class="primary">저장</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 보고서 붙여넣기 / 입금 기록 -->
+  <dialog id="reportDialog">
+    <div class="sheet">
+      <h2>에이전트 보고서 넣기</h2>
+      <p class="hint">호텔이 보낸 엑셀(.xls / .xlsx) 파일을 고르세요. 파일이 안 열리면 엑셀에서 표 전체를 복사해 아래에 붙여넣으세요.</p>
+      <div class="row">
+        <label class="soft file-btn">📊 엑셀 파일 고르기<input type="file" id="repFile" accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label>
+      </div>
+      <textarea id="repText" rows="5" placeholder="№ Брони	ФИО /Гость	Дата заезда	…"></textarea>
+      <div id="repPreview"></div>
+      <div class="actions">
+        <button type="button" id="repClose">닫기</button>
+        <span class="spacer"></span>
+        <button type="button" id="repSave" class="primary" disabled>저장하고 검증</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="receivedDialog">
+    <div class="sheet">
+      <h2>커미션 입금 기록</h2>
+      <p class="hint">부갈테르가 보낸 은행 거래내역서에서 호텔 입금을 확인하고 적어주세요.</p>
+      <div class="row">
+        <label class="grow">입금일<input id="rDate" type="date"></label>
+        <label class="grow">입금액 (₽)<input id="rAmount" type="number" inputmode="decimal" min="0" step="0.01"></label>
+      </div>
+      <div class="actions">
+        <button type="button" id="rClear" class="danger">기록 지우기</button>
+        <span class="spacer"></span>
+        <button type="button" id="rClose">취소</button>
+        <button type="button" id="rSave" class="primary">저장</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 설정 -->
+  <dialog id="settingsDialog">
+    <form class="sheet" method="dialog" id="settingsForm">
+      <h2>설정</h2>
+      <p class="hint">여기 적은 내용은 이 휴대폰 브라우저에만 저장됩니다.</p>
+      <h3>호텔</h3>
+      <div class="row">
+        <label class="grow">호텔 이름 (러시아어)<input id="sHotel" placeholder="예) Гостиница"></label>
+        <label class="grow">담당자 이름<input id="sHotelContact" placeholder="예) Мария"></label>
+      </div>
+      <label>담당자 메일<input id="sHotelEmail" type="email"></label>
+      <h3>부갈테르</h3>
+      <div class="row">
+        <label class="grow">이름<input id="sAccName" placeholder="예) Анна"></label>
+        <label class="grow">메일<input id="sAccEmail" type="email"></label>
+      </div>
+      <h3>메일 서명 · 기본값</h3>
+      <label>서명 (러시아어)<input id="sSign" placeholder="예) Иван"></label>
+      <div class="row">
+        <label class="grow">커미션 비율 (%)<input id="sRate" type="number" min="0" max="100" step="0.1"></label>
+        <label class="grow">기본 조식 / 1박 (₽)<input id="sBreakfast" type="number" min="0" step="1"></label>
+        <label class="grow">기본 객실료 / 1박 (₽)<input id="sRoom" type="number" min="0" step="1"></label>
+      </div>
+      <label>확인된 호텔 계좌 (청구서 계좌가 다르면 경고)<input id="sAccounts" placeholder="20자리, 여러 개면 쉼표"></label>
+      <h3>데이터</h3>
+      <div class="actions wrap">
+        <button type="button" id="backupBtn">백업 내보내기</button>
+        <button type="button" id="restoreBtn">백업 불러오기</button>
+        <input type="file" id="restoreFile" accept="application/json" hidden>
+      </div>
+      <p class="hint">휴대폰을 바꾸거나 브라우저 데이터를 지우면 사라집니다. 가끔 백업해 두세요.</p>
+      <div class="actions">
+        <span class="spacer"></span>
+        <button type="button" id="sClose">닫기</button>
+        <button type="submit" class="primary">저장</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script src="core.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
