@@ -1,7 +1,7 @@
 > 이 저장소에는 앱이 세 개 있습니다.
 > - **한마디 노트** (메모·일정·아이디어): 저장소 맨 위 폴더
 > - **루블 가계부** (스베르방크 문자 자동 정리): [`gagyebu/`](gagyebu/README.md) 폴더
-> - **호텔 예약 장부** (예약 진행·월 커미션 검증): [`booking/`](booking/README.md) 폴더
+> - **호텔 예약 장부** (예약 진행·월 커미션 검증·원화 청구): [`booking/`](booking/README.md) 폴더
 
 # 한마디 노트 🎤📝
 
@@ -119,6 +119,7 @@ node tests/parser.test.js                 # 한국어 날짜/분류 파서 테�
 TZ=Asia/Seoul node tests/gcal.test.js     # 구글 캘린더 변환 테스트
 node tests/sber.test.js                   # 스베르방크 문자 해석 테스트 (가계부)
 node tests/booking.test.js                # 예약 장부·커미션 검증 테스트
+node tests/krw.test.js                    # 원화 인보이스·세금계산서 테스트
 ```
 
 ## 파일 구조

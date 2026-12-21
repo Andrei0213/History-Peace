@@ -19,11 +19,12 @@
 
   <nav class="tabs" role="tablist">
     <button class="tab active" data-view="bookings">예약 진행</button>
+    <button class="tab" data-view="krw">원화 청구</button>
     <button class="tab" data-view="settle">월 커미션 정산</button>
   </nav>
 
   <div id="setupBanner" class="banner" hidden>
-    처음 쓰시면 ⚙️ 설정에서 호텔·부갈테르 메일 주소와 서명을 넣어주세요. 메일 문안에 자동으로 들어갑니다.
+    처음 쓰시면 ⚙️ 설정에서 호텔·부갈테르·공급자(한국 사업자) 정보와 서명을 넣어주세요. 메일 문안과 인보이스에 자동으로 들어갑니다.
   </div>
 
   <main id="main"></main>
@@ -35,6 +36,11 @@
     <form class="sheet" id="bookingForm" method="dialog">
       <h2 id="bTitle">새 예약</h2>
       <label>투숙객 (영문, 여러 명이면 쉼표)<input id="bGuest" placeholder="LEE GILDONG" autocomplete="off"></label>
+      <div class="row">
+        <label class="grow">고객사<select id="bClient"></select></label>
+        <label class="grow" style="max-width:90px">인원<input id="bPersons" type="number" inputmode="numeric" min="1" step="1"></label>
+        <label class="grow">판매가 / 1인 1박 (₽)<input id="bSale" type="number" inputmode="decimal" min="0" step="1" placeholder="고객사 기본값"></label>
+      </div>
       <div class="row">
         <label class="grow">체크인<input id="bIn" type="date" required></label>
         <label class="grow">체크아웃<input id="bOut" type="date" required></label>
@@ -167,6 +173,133 @@
     </div>
   </dialog>
 
+  <!-- 고객사 -->
+  <dialog id="clientsDialog">
+    <div class="sheet">
+      <h2>고객사</h2>
+      <div id="clientList"></div>
+      <form id="clientForm" class="sheet-sub">
+        <h3 id="cfTitle">새 고객사</h3>
+        <div class="row">
+          <label class="grow">상호<input id="cName" required placeholder="(주)○○○"></label>
+          <label class="grow" style="max-width:110px">코드<input id="cCode" required maxlength="6" placeholder="AB" title="인보이스 번호에 들어가는 영문 약자"></label>
+        </div>
+        <div class="row">
+          <label class="grow">사업자번호<input id="cBizNo" inputmode="numeric" placeholder="000-00-00000"></label>
+          <label class="grow">대표자<input id="cCeo"></label>
+        </div>
+        <label>주소<input id="cAddress"></label>
+        <div class="row">
+          <label class="grow">업태<input id="cBizType"></label>
+          <label class="grow">종목<input id="cBizItem"></label>
+          <label class="grow">전화<input id="cPhone" inputmode="tel"></label>
+        </div>
+        <div class="row">
+          <label class="grow">담당자 (호칭 포함)<input id="cContact" placeholder="예) 김 부장"></label>
+          <label class="grow">담당자 메일<input id="cEmail" type="email"></label>
+        </div>
+        <label>세금계산서 받을 메일 (다르면)<input id="cTaxEmail" type="email"></label>
+        <div class="row">
+          <label class="grow">숙박 판매가 / 1인 1박 (₽)<input id="cHotelRate" type="number" min="0" step="1"></label>
+          <label class="grow">지불 기한 (일)<input id="cDueDays" type="number" min="0" step="1" placeholder="14"></label>
+          <label class="grow">과세<select id="cTaxType"><option value="taxed">과세 10%</option><option value="zero">영세율 0%</option></select></label>
+        </div>
+        <div class="actions">
+          <button type="button" id="cDelete" class="danger" hidden>삭제</button>
+          <span class="spacer"></span>
+          <button type="button" id="cNew">새로 입력</button>
+          <button type="submit" class="primary">고객사 저장</button>
+        </div>
+      </form>
+      <div class="actions"><span class="spacer"></span><button type="button" id="clientsClose">닫기</button></div>
+    </div>
+  </dialog>
+
+  <!-- 원화 인보이스 작성 -->
+  <dialog id="kInvDialog">
+    <form class="sheet" id="kInvForm" method="dialog">
+      <h2 id="kiTitle">원화 인보이스</h2>
+      <div class="row">
+        <label class="grow">고객사<select id="kiClient" required></select></label>
+        <label class="grow">인보이스 번호<input id="kiNo" required></label>
+      </div>
+      <label>제목 (메일·인보이스용, 비우면 품목으로)<input id="kiTitleText" placeholder="예) 12월 숙박비·통근버스"></label>
+      <div class="row">
+        <label class="grow">발행일<input id="kiIssue" type="date" required></label>
+        <label class="grow">지불 기한<input id="kiDue" type="date"></label>
+      </div>
+      <div class="row">
+        <label class="grow">환율 1₽ = ?원<input id="kiRate" type="number" inputmode="decimal" min="0" step="0.01"></label>
+        <label class="grow">환율 날짜<input id="kiRateDate" type="date"></label>
+        <label class="grow">과세<select id="kiTax"><option value="taxed">과세 10%</option><option value="zero">영세율 0%</option></select></label>
+      </div>
+      <p class="hint"><a id="kiRateLink" href="https://m.search.naver.com/search.naver?query=%EB%A3%A8%EB%B8%94+%ED%99%98%EC%9C%A8" target="_blank" rel="noopener">네이버 루블 환율 열기 ↗</a> — '현찰 살 때' 값을 적으세요.</p>
+      <h3>품목</h3>
+      <div id="kiLines"></div>
+      <div class="actions wrap">
+        <select id="kiPreset" class="soft"></select>
+        <button type="button" id="kiAddLine" class="soft">＋ 줄 추가</button>
+        <button type="button" id="kiFromBookings" class="soft">🏨 예약에서 숙박 가져오기</button>
+      </div>
+      <div id="kiBookPick"></div>
+      <div id="kiTotals" class="prev"></div>
+      <div id="kiChecks"></div>
+      <div class="actions">
+        <button type="button" id="kiDelete" class="danger">삭제</button>
+        <span class="spacer"></span>
+        <button type="button" id="kiCancel">취소</button>
+        <button type="submit" class="primary">저장</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 입금 기록 -->
+  <dialog id="kPayDialog">
+    <div class="sheet">
+      <h2>공급자 계좌 입금 기록</h2>
+      <p id="kpWho" class="hint"></p>
+      <div class="row">
+        <label class="grow">입금일<input id="kpDate" type="date"></label>
+        <label class="grow">입금액 (원)<input id="kpAmount" type="number" inputmode="numeric" min="0" step="1"></label>
+      </div>
+      <label>입금자명<input id="kpPayer"></label>
+      <div id="kpChecks"></div>
+      <div class="actions">
+        <button type="button" id="kpClear" class="danger">기록 지우기</button>
+        <span class="spacer"></span>
+        <button type="button" id="kpClose">취소</button>
+        <button type="button" id="kpSave" class="primary">저장</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 세금계산서 -->
+  <dialog id="kTaxDialog">
+    <div class="sheet">
+      <h2>세금계산서 (홈택스 입력용)</h2>
+      <p class="hint">공급자 대표님이 홈택스 → 전자세금계산서 발급 화면에 그대로 옮겨 적을 수 있게 정리했습니다. 각 칸을 누르면 복사됩니다.</p>
+      <label>작성일자<input id="ktWrite" type="date"></label>
+      <div id="ktSheet"></div>
+      <div class="actions wrap">
+        <button type="button" id="ktMail" class="soft">📧 공급자 대표님께 발급 요청 메일</button>
+        <a class="soft" href="https://www.hometax.go.kr" target="_blank" rel="noopener">홈택스 열기 ↗</a>
+      </div>
+      <h3>발급 후</h3>
+      <div class="row">
+        <label class="grow">승인번호<input id="ktApproval" placeholder="예) 20261014-41000000-00000000"></label>
+        <label class="grow">발급일<input id="ktIssued" type="date"></label>
+      </div>
+      <div class="actions">
+        <button type="button" id="ktClose">닫기</button>
+        <span class="spacer"></span>
+        <button type="button" id="ktSave" class="primary">저장</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 인쇄용 인보이스 -->
+  <article id="printArea" aria-hidden="true"></article>
+
   <!-- 설정 -->
   <dialog id="settingsDialog">
     <form class="sheet" method="dialog" id="settingsForm">
@@ -183,6 +316,23 @@
         <label class="grow">이름<input id="sAccName" placeholder="예) Анна"></label>
         <label class="grow">메일<input id="sAccEmail" type="email"></label>
       </div>
+      <h3>공급자 — 한국 사업자 (원화 인보이스 발행·세금계산서 발급)</h3>
+      <div class="row">
+        <label class="grow">상호<input id="sSupName" placeholder="예) ○○상사"></label>
+        <label class="grow">사업자번호<input id="sSupBizNo" inputmode="numeric"></label>
+      </div>
+      <div class="row">
+        <label class="grow">대표자<input id="sSupCeo"></label>
+        <label class="grow">대표자 메일 (세금계산서 요청)<input id="sSupEmail" type="email"></label>
+      </div>
+      <label>주소<input id="sSupAddress"></label>
+      <label>전화<input id="sSupPhone" inputmode="tel"></label>
+      <div class="row">
+        <label class="grow">은행<input id="sSupBank"></label>
+        <label class="grow">계좌번호<input id="sSupAccount" inputmode="numeric"></label>
+        <label class="grow">예금주<input id="sSupHolder"></label>
+      </div>
+      <label>원화 메일 서명 (한국어)<input id="sSender" placeholder="예) 가르모니야 ○○○ 드림"></label>
       <h3>메일 서명 · 기본값</h3>
       <label>서명 (러시아어)<input id="sSign" placeholder="예) Иван"></label>
       <div class="row">
@@ -209,6 +359,7 @@
   <div id="toast" class="toast" role="status" hidden></div>
 
   <script src="core.js"></script>
+  <script src="krw.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

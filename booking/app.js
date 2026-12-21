@@ -3,6 +3,7 @@
  */
 {
   const B = window.Booking;
+  const K = window.Krw;
   const KEY = 'booking.items.v1';
   const SETTLE_KEY = 'booking.settle.v1';
   const SET_KEY = 'booking.settings.v1';
@@ -18,13 +19,19 @@
   const load = (k, f) => { try { return JSON.parse(localStorage.getItem(k)) ?? f; } catch { return f; } };
   let items = load(KEY, []);
   let settle = load(SETTLE_KEY, {});
+  let clients = load('booking.clients.v1', []);
+  let kinvs = load('booking.krw.v1', []);
   const settings = Object.assign({
     hotelName: '', hotelContact: '', hotelEmail: '', accountantName: '', accountantEmail: '', signature: '',
     rate: 20, breakfast: 900, roomRate: '', accounts: [],
+    supName: '', supBizNo: '', supCeo: '', supEmail: '', supAddress: '', supPhone: '', supBank: '', supAccount: '', supHolder: '', senderName: '',
   }, load(SET_KEY, {}));
   const saveItems = () => { try { localStorage.setItem(KEY, JSON.stringify(items)); } catch { toast('저장 공간이 부족해요. 백업 후 정리해 주세요.'); } };
   const saveSettle = () => { try { localStorage.setItem(SETTLE_KEY, JSON.stringify(settle)); } catch { toast('저장 공간이 부족해요.'); } };
   const saveSettings = () => { try { localStorage.setItem(SET_KEY, JSON.stringify(settings)); } catch {} };
+  const saveClients = () => { try { localStorage.setItem('booking.clients.v1', JSON.stringify(clients)); } catch { toast('저장 공간이 부족해요.'); } };
+  const saveKinvs = () => { try { localStorage.setItem('booking.krw.v1', JSON.stringify(kinvs)); } catch { toast('저장 공간이 부족해요.'); } };
+  const clientOf = (id) => clients.find((c) => c.id === id);
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const rate = () => (Number(settings.rate) || 20) / 100;
 
@@ -105,6 +112,9 @@
       b.invoiceTotal ? `<span>청구 <b>${rub(b.invoiceTotal)}</b></span>` : '',
       b.paidAt ? `<span>지불 ${md(b.paidAt)}${b.payDoc ? ` · ПП ${esc(b.payDoc)}` : ''}</span>` : '',
       b.roomRate && !b.cancelled ? `<span>커미션 ${rub(B.commissionOf(b, rate()))} (${Number(b.checkOut.slice(5, 7))}월 정산)</span>` : '',
+      b.clientId ? `<span>🏢 <b>${esc((clientOf(b.clientId) || {}).name || '?')}</b>${b.saleRate ? ` · 판매 ${rub(b.saleRate)}×${b.persons || 1}인` : ''}</span>` : '',
+      (() => { const p = K.bookingProfit(b, B, rate()); return p && !b.cancelled ? `<span>이익 <b>${rub(Math.round(p.profit))}</b></span>` : ''; })(),
+      (() => { const inv = b.krwInvoiceId && kinvs.find((i) => i.id === b.krwInvoiceId); return inv ? `<span>원화 청구 <b>${esc(inv.no)}</b> · ${esc(K.STATUS[K.statusOf(inv, today())])}</span>` : ''; })(),
     ].filter(Boolean).join('');
     const acts = {
       new: `<button class="go" data-act="request" data-id="${b.id}">📨 호텔에 신청서 메일</button>`,
@@ -126,13 +136,19 @@
   let editing = null;
   const F = { guest: '#bGuest', checkIn: '#bIn', checkOut: '#bOut', roomRate: '#bRate', breakfast: '#bBreakfast', bookingNo: '#bNo', invoiceNo: '#bInvNo',
     invoiceTotal: '#bInvTotal', invoiceAt: '#bInvAt', invoiceAccount: '#bAcc', requestedAt: '#bReqAt', payRequestedAt: '#bPayReqAt', paidAt: '#bPaidAt', payDoc: '#bPayDoc', memo: '#bMemo' };
-  const NUMS = ['roomRate', 'breakfast', 'invoiceTotal'];
+  F.saleRate = '#bSale'; F.persons = '#bPersons';
+  const NUMS = ['roomRate', 'breakfast', 'invoiceTotal', 'saleRate', 'persons'];
+  function fillClientSelect(sel, value, emptyLabel = '— 없음 —') {
+    $(sel).innerHTML = `<option value="">${emptyLabel}</option>` + clients.map((c) => `<option value="${c.id}" ${c.id === value ? 'selected' : ''}>${esc(c.name)} (${esc(c.code)})</option>`).join('');
+  }
 
   function openBooking(b) {
     editing = b ? b.id : null;
     const d = b || { roomRate: settings.roomRate, breakfast: settings.breakfast };
     $('#bTitle').textContent = b ? '예약 수정' : '새 예약';
     for (const [k, sel] of Object.entries(F)) $(sel).value = d[k] ?? '';
+    fillClientSelect('#bClient', d.clientId || '');
+    if (!b) $('#bPersons').value = 1;
     $('#bCancelled').checked = !!d.cancelled;
     $('#bDelete').hidden = !b;
     $('#bMore').open = !!b && B.stageOf(b) !== 'new';
@@ -148,6 +164,7 @@
     o.guest = o.guest.toUpperCase();
     o.bookingNo = B.normNo(o.bookingNo);
     o.cancelled = $('#bCancelled').checked;
+    o.clientId = $('#bClient').value;
     return o;
   }
   function updateCalc() {
@@ -160,6 +177,10 @@
     $('#bChecks').innerHTML = alertsHtml(B.checkBooking({ ...cur, ...o }, settings.accounts));
   }
   $('#bookingForm').addEventListener('input', updateCalc);
+  $('#bClient').addEventListener('change', () => {
+    const c = clientOf($('#bClient').value);
+    if (c && c.hotelRate && !$('#bSale').value) { $('#bSale').value = c.hotelRate; updateCalc(); }
+  });
   $('#bookingForm').addEventListener('submit', (e) => {
     e.preventDefault();
     const o = formBooking();
@@ -470,6 +491,340 @@
   $('#rClear').onclick = () => { if (settle[settleMonth]) delete settle[settleMonth].received; saveSettle(); $('#receivedDialog').close(); render(); };
   $('#rClose').onclick = () => $('#receivedDialog').close();
 
+  // ======================================================================
+  // 원화 청구 (고객사 → 한국 공급자 계좌, 세금계산서는 공급자가 홈택스로 발급)
+  // ======================================================================
+  const won = K.won;
+  const KORDER = ['overdue', 'taxLate', 'draft', 'sent', 'paid', 'done'];
+  let showKDone = false;
+
+  function renderKrw() {
+    const m = today().slice(0, 7);
+    const sum = K.monthSummary(kinvs, m);
+    const unpaid = kinvs.filter((i) => i.sentAt && !(i.paid && i.paid.amount)).reduce((s, i) => s + K.totals(i).total, 0);
+    let html = `<div class="kpis">
+      <div class="kpi"><span class="lbl">${Number(m.slice(5))}월 발행</span><b>${won(sum.issuedTotal)}</b><small>${sum.issuedCount}건</small></div>
+      <div class="kpi ${unpaid ? 'warn' : ''}"><span class="lbl">미수금</span><b>${won(unpaid)}</b><small>입금 안 된 인보이스</small></div>
+      <div class="kpi ${sum.taxPending ? 'warn' : ''}"><span class="lbl">${Number(m.slice(5))}월 입금</span><b>${won(sum.received)}</b><small>부가세 ${won(sum.vat)} · 계산서 대기 ${sum.taxPending}</small></div>
+    </div>
+    <div class="bk-act"><button data-k="clients">🏢 고객사 ${clients.length}곳</button></div>`;
+    if (!clients.length) html += `<div class="alert info" style="margin-top:10px">먼저 🏢 고객사를 등록하세요. 사업자번호·업태·종목·세금계산서 메일과 고객사별 숙박 판매가를 넣어두면 인보이스와 세금계산서에 자동으로 들어갑니다.</div>`;
+    if (!kinvs.length) {
+      html += `<div class="empty"><span class="big">🧾</span>아직 원화 인보이스가 없어요.<br><b>＋ 원화 인보이스</b>를 눌러 만드세요.</div>`;
+      $('#main').innerHTML = html; return;
+    }
+    const groups = {};
+    for (const inv of kinvs) (groups[K.statusOf(inv, today())] ||= []).push(inv);
+    for (const st of KORDER) {
+      const list = (groups[st] || []).sort((a, b) => (b.issueDate || '').localeCompare(a.issueDate || ''));
+      if (!list.length || (st === 'done' && !showKDone)) continue;
+      html += `<section class="group"><div class="group-head"><span>${esc(K.STATUS[st])} · ${list.length}건</span></div>${list.slice(0, st === 'done' ? 40 : 999).map(kCardHtml).join('')}</section>`;
+    }
+    if ((groups.done || []).length) html += `<button class="more-link" data-k="toggleDone">${showKDone ? '완료된 인보이스 숨기기' : `완료된 인보이스 ${groups.done.length}건 보기`}</button>`;
+    $('#main').innerHTML = html;
+  }
+
+  function kCardHtml(inv) {
+    const st = K.statusOf(inv, today());
+    const c = clientOf(inv.clientId) || {};
+    const t = K.totals(inv);
+    const badge = { draft: '', sent: 'wait', overdue: 'err', paid: 'wait', taxLate: 'err', done: 'done' }[st];
+    const meta = [
+      `<span>№ <b>${esc(inv.no)}</b></span>`,
+      `<span>청구 <b>${won(t.total)}</b>${inv.taxType === 'zero' ? ' (영세율)' : ''}</span>`,
+      `<span>발행 ${md(inv.issueDate)} · 기한 ${md(inv.dueDate)}</span>`,
+      inv.rate ? `<span>환율 ${inv.rate}</span>` : '',
+      inv.paid && inv.paid.amount ? `<span>입금 ${md(inv.paid.date)} <b>${won(inv.paid.amount)}</b></span>` : '',
+      inv.tax && inv.tax.approvalNo ? `<span>세금계산서 ${md(inv.tax.issuedAt)} 발급</span>` : '',
+      inv.paid && !(inv.tax && inv.tax.approvalNo) ? `<span>계산서 기한 ${md(K.taxDeadline((inv.tax && inv.tax.writeDate) || inv.paid.date))}</span>` : '',
+    ].filter(Boolean).join('');
+    const checks = K.checkInvoice(inv, c);
+    if (st === 'overdue') checks.unshift({ level: 'warn', msg: `지불 기한(${md(inv.dueDate)})이 지났어요. 고객사에 확인해 보세요.` });
+    if (st === 'taxLate') checks.unshift({ level: 'error', msg: `세금계산서 발급 기한(${md(K.taxDeadline((inv.tax && inv.tax.writeDate) || inv.paid.date))})이 다가왔거나 지났어요. 늦으면 가산세가 붙을 수 있어요.` });
+    const acts = {
+      draft: `<button class="go" data-k="print" data-id="${inv.id}">🖨 인보이스 PDF</button><button class="go" data-k="mail" data-id="${inv.id}">📧 고객사 메일</button>`,
+      sent: `<button class="go" data-k="pay" data-id="${inv.id}">💰 입금 기록</button><button data-k="print" data-id="${inv.id}">PDF</button>`,
+      overdue: `<button class="go" data-k="pay" data-id="${inv.id}">💰 입금 기록</button><button data-k="mail" data-id="${inv.id}">다시 메일</button>`,
+      paid: `<button class="go" data-k="tax" data-id="${inv.id}">🧾 세금계산서 요청</button><button data-k="pay" data-id="${inv.id}">입금 수정</button>`,
+      taxLate: `<button class="go" data-k="tax" data-id="${inv.id}">🧾 세금계산서 요청</button>`,
+      done: `<button data-k="tax" data-id="${inv.id}">계산서 보기</button><button data-k="print" data-id="${inv.id}">PDF</button>`,
+    }[st];
+    return `<article class="bk">
+      <div class="bk-top"><div class="who">${esc(c.name || '(고객사 없음)')}<small>${esc(inv.title || t.lines.map((l) => l.desc).join(', '))}</small></div><span class="badge ${badge}">${esc(K.STATUS[st])}</span></div>
+      <div class="bk-meta">${meta}</div>
+      ${alertsHtml(checks)}
+      <div class="bk-act">${acts}<span class="spacer"></span><button data-k="printNoVat" data-id="${inv.id}" title="부가세 제외본">VAT 제외본</button><button data-k="edit" data-id="${inv.id}">수정</button></div>
+    </article>`;
+  }
+
+  // ---------- 고객사 ----------
+  let cEditing = null;
+  const CF = { name: '#cName', code: '#cCode', bizNo: '#cBizNo', ceo: '#cCeo', address: '#cAddress', bizType: '#cBizType', bizItem: '#cBizItem', phone: '#cPhone',
+    contactName: '#cContact', email: '#cEmail', taxEmail: '#cTaxEmail', hotelRate: '#cHotelRate', dueDays: '#cDueDays', taxType: '#cTaxType' };
+  function openClients() { fillClientForm(null); renderClientList(); $('#clientsDialog').showModal(); }
+  function renderClientList() {
+    $('#clientList').innerHTML = clients.length ? clients.map((c) => `<button type="button" class="prev" data-cid="${c.id}" style="text-align:left;width:100%;margin-top:6px;background:none">
+      <b>${esc(c.name)}</b> <span class="hint">${esc(c.code)} · ${esc(c.bizNo || '사업자번호 없음')}${c.hotelRate ? ` · 숙박 ${rub(c.hotelRate)}` : ''}</span></button>`).join('') : '<p class="hint">등록된 고객사가 없어요.</p>';
+  }
+  function fillClientForm(c) {
+    cEditing = c ? c.id : null;
+    $('#cfTitle').textContent = c ? `${c.name} 수정` : '새 고객사';
+    for (const [k, sel] of Object.entries(CF)) $(sel).value = c ? (c[k] ?? '') : (k === 'taxType' ? 'taxed' : '');
+    $('#cDelete').hidden = !c;
+  }
+  $('#clientList').addEventListener('click', (e) => { const el = e.target.closest('[data-cid]'); if (el) fillClientForm(clientOf(el.dataset.cid)); });
+  $('#clientForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const o = {};
+    for (const [k, sel] of Object.entries(CF)) o[k] = $(sel).value.trim();
+    o.code = o.code.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    o.hotelRate = o.hotelRate === '' ? '' : Number(o.hotelRate);
+    o.dueDays = o.dueDays === '' ? 14 : Number(o.dueDays);
+    if (!o.code) { toast('코드는 영문·숫자로 적어주세요.'); return; }
+    if (clients.some((c) => c.code === o.code && c.id !== cEditing)) { toast('같은 코드의 고객사가 이미 있어요.'); return; }
+    if (cEditing) Object.assign(clientOf(cEditing), o); else clients.push({ id: uid(), ...o });
+    saveClients(); renderClientList(); fillClientForm(null); render(); toast('고객사를 저장했어요');
+  });
+  $('#cNew').onclick = () => fillClientForm(null);
+  $('#cDelete').onclick = () => {
+    if (!cEditing) return;
+    if (kinvs.some((i) => i.clientId === cEditing)) { toast('이 고객사의 인보이스가 있어 삭제할 수 없어요.'); return; }
+    if (!confirm('이 고객사를 삭제할까요?')) return;
+    clients = clients.filter((c) => c.id !== cEditing); saveClients(); renderClientList(); fillClientForm(null); render();
+  };
+  $('#clientsClose').onclick = () => $('#clientsDialog').close();
+
+  // ---------- 인보이스 작성 ----------
+  let kEdit = null; // 편집 중인 인보이스 사본
+  function openKInv(inv) {
+    if (!clients.length) { toast('먼저 고객사를 등록하세요.'); openClients(); return; }
+    kEdit = inv ? JSON.parse(JSON.stringify(inv)) : { id: null, clientId: '', issueDate: today(), rateDate: today(), taxType: 'taxed', lines: [] };
+    $('#kiTitle').textContent = inv ? `원화 인보이스 ${inv.no}` : '새 원화 인보이스';
+    fillClientSelect('#kiClient', kEdit.clientId, '— 고객사 선택 —');
+    $('#kiNo').value = kEdit.no || ''; $('#kiTitleText').value = kEdit.title || '';
+    $('#kiIssue').value = kEdit.issueDate || ''; $('#kiDue').value = kEdit.dueDate || '';
+    $('#kiRate').value = kEdit.rate || ''; $('#kiRateDate').value = kEdit.rateDate || ''; $('#kiTax').value = kEdit.taxType || 'taxed';
+    $('#kiPreset').innerHTML = K.PRESETS.map((p, i) => `<option value="${i}">${esc(p.desc)}</option>`).join('');
+    $('#kiDelete').hidden = !inv; $('#kiBookPick').innerHTML = '';
+    renderKLines(); $('#kInvDialog').showModal();
+  }
+  function readKHead() {
+    kEdit.clientId = $('#kiClient').value; kEdit.no = $('#kiNo').value.trim(); kEdit.title = $('#kiTitleText').value.trim();
+    kEdit.issueDate = $('#kiIssue').value; kEdit.dueDate = $('#kiDue').value;
+    kEdit.rate = Number($('#kiRate').value) || ''; kEdit.rateDate = $('#kiRateDate').value; kEdit.taxType = $('#kiTax').value;
+  }
+  function renderKLines() {
+    const rateV = Number($('#kiRate').value) || 0;
+    $('#kiLines').innerHTML = kEdit.lines.length ? kEdit.lines.map((l, i) => {
+      const p = K.PRESETS.find((x) => x.kind === l.kind) || K.PRESETS[K.PRESETS.length - 1];
+      return `<div class="prev" data-li="${i}">
+        <label>품목<input data-f="desc" value="${esc(l.desc)}"></label>
+        <div class="row">
+          <label class="grow" style="max-width:96px">통화<select data-f="currency"><option value="RUB" ${l.currency !== 'KRW' ? 'selected' : ''}>₽ 루블</option><option value="KRW" ${l.currency === 'KRW' ? 'selected' : ''}>원</option></select></label>
+          <label class="grow">단가<input data-f="price" type="number" inputmode="decimal" step="0.01" value="${l.price ?? ''}"></label>
+          <label class="grow" style="max-width:84px">수량${p.unitLabel ? `(${p.unitLabel})` : ''}<input data-f="qty" type="number" inputmode="decimal" step="1" value="${l.qty ?? 1}"></label>
+          <label class="grow" style="max-width:84px">일수${p.dayLabel ? `(${p.dayLabel})` : ''}<input data-f="days" type="number" inputmode="decimal" step="1" value="${l.days ?? 1}"></label>
+        </div>
+        <div class="row"><span class="hint grow">단가(원) ${won(K.unitKrw(l, rateV))} × ${l.days || 1} = <b>${won(K.lineAmount(l, rateV))}</b>${l.bookingIds && l.bookingIds.length ? ` · 예약 ${l.bookingIds.length}건 연결` : ''}</span><button type="button" class="soft" data-del="${i}">줄 삭제</button></div>
+      </div>`;
+    }).join('') : '<p class="hint">아래에서 품목을 고르고 "줄 추가"를 누르거나, 예약에서 숙박을 가져오세요.</p>';
+    readKHead();
+    const t = K.totals(kEdit);
+    $('#kiTotals').innerHTML = `<dl><dt>공급가</dt><dd>${won(t.supply)}</dd><dt>부가세</dt><dd>${won(t.vat)}${kEdit.taxType === 'zero' ? ' (영세율)' : ''}</dd><dt>청구 총액</dt><dd>${won(t.total)}</dd>${t.rub ? `<dt>루블 환산 전</dt><dd>${rub(t.rub)}</dd>` : ''}</dl>`;
+    $('#kiChecks').innerHTML = alertsHtml(K.checkInvoice(kEdit, clientOf(kEdit.clientId)));
+  }
+  $('#kiLines').addEventListener('input', (e) => {
+    const box = e.target.closest('[data-li]'); const f = e.target.dataset.f; if (!box || !f) return;
+    const l = kEdit.lines[box.dataset.li];
+    l[f] = ['price', 'qty', 'days'].includes(f) ? (e.target.value === '' ? '' : Number(e.target.value)) : e.target.value;
+    if (f !== 'desc') { const sp = box.querySelector('.hint'); const r = Number($('#kiRate').value) || 0; sp.innerHTML = `단가(원) ${won(K.unitKrw(l, r))} × ${l.days || 1} = <b>${won(K.lineAmount(l, r))}</b>`; }
+    readKHead(); const t = K.totals(kEdit);
+    $('#kiTotals').innerHTML = `<dl><dt>공급가</dt><dd>${won(t.supply)}</dd><dt>부가세</dt><dd>${won(t.vat)}</dd><dt>청구 총액</dt><dd>${won(t.total)}</dd></dl>`;
+  });
+  $('#kiLines').addEventListener('change', (e) => { if (e.target.dataset.f === 'currency') renderKLines(); });
+  $('#kiLines').addEventListener('click', (e) => { const d = e.target.dataset.del; if (d != null) { kEdit.lines.splice(Number(d), 1); renderKLines(); } });
+  ['#kiRate', '#kiTax'].forEach((sel) => $(sel).addEventListener('input', renderKLines));
+  $('#kiClient').addEventListener('change', () => {
+    const c = clientOf($('#kiClient').value); if (!c) return;
+    if (!kEdit.id) $('#kiNo').value = K.nextInvoiceNo(kinvs, c.code, Number(($('#kiIssue').value || today()).slice(0, 4)));
+    $('#kiDue').value = K.dueDate($('#kiIssue').value, c.dueDays ?? 14);
+    $('#kiTax').value = c.taxType || 'taxed';
+    renderKLines();
+  });
+  $('#kiIssue').addEventListener('change', () => {
+    const c = clientOf($('#kiClient').value);
+    $('#kiDue').value = K.dueDate($('#kiIssue').value, c ? c.dueDays ?? 14 : 14);
+    $('#kiRateDate').value = $('#kiIssue').value; // 환율은 보통 발행일 기준
+    if (c && !kEdit.id) $('#kiNo').value = K.nextInvoiceNo(kinvs, c.code, Number(($('#kiIssue').value || today()).slice(0, 4)));
+  });
+  $('#kiAddLine').onclick = () => {
+    const p = K.PRESETS[Number($('#kiPreset').value) || 0];
+    const c = clientOf($('#kiClient').value) || {};
+    kEdit.lines.push({ kind: p.kind, desc: p.desc, currency: 'RUB', price: p.kind === 'hotel' && c.hotelRate ? c.hotelRate : '', qty: 1, days: 1 });
+    renderKLines();
+  };
+  $('#kiFromBookings').onclick = () => {
+    const cid = $('#kiClient').value;
+    if (!cid) { toast('고객사를 먼저 고르세요.'); return; }
+    const used = new Set(kEdit.lines.flatMap((l) => l.bookingIds || []));
+    const list = items.filter((b) => b.clientId === cid && !b.cancelled && !used.has(b.id) && (!b.krwInvoiceId || b.krwInvoiceId === kEdit.id))
+      .sort((a, b) => (a.checkIn || '').localeCompare(b.checkIn || ''));
+    $('#kiBookPick').innerHTML = list.length ? `<div class="prev"><b>청구할 예약을 고르세요</b>${list.map((b) => `
+      <label class="check"><input type="checkbox" value="${b.id}" checked> ${esc(b.guest || '?')} ${md(b.checkIn)}→${md(b.checkOut)} (${B.nights(b)}박, ${b.persons || 1}인)${b.saleRate ? ` · ${rub(b.saleRate)}` : ' · <b style="color:var(--err)">판매가 없음</b>'}</label>`).join('')}
+      <div class="actions"><span class="spacer"></span><button type="button" class="primary" id="kiPickApply">선택한 예약 넣기</button></div></div>`
+      : '<div class="alert info">이 고객사로 지정된, 아직 청구하지 않은 예약이 없어요. 예약 카드의 "수정"에서 고객사를 지정하세요.</div>';
+    const btn = $('#kiPickApply');
+    if (btn) btn.onclick = () => {
+      const ids = $$('#kiBookPick input:checked').map((x) => x.value);
+      const chosen = items.filter((b) => ids.includes(b.id));
+      if (chosen.some((b) => !b.saleRate)) toast('판매가가 없는 예약은 단가 0으로 들어가요. 줄에서 단가를 적어주세요.');
+      kEdit.lines.push(...K.linesFromBookings(chosen));
+      $('#kiBookPick').innerHTML = ''; renderKLines();
+    };
+  };
+  $('#kInvForm').addEventListener('submit', (e) => {
+    e.preventDefault(); readKHead();
+    if (!kEdit.clientId) { toast('고객사를 고르세요.'); return; }
+    if (kinvs.some((i) => i.no === kEdit.no && i.id !== kEdit.id)) { toast('같은 번호의 인보이스가 이미 있어요.'); return; }
+    if (!kEdit.id) { kEdit.id = uid(); kEdit.createdAt = Date.now(); kinvs.push(kEdit); }
+    else kinvs[kinvs.findIndex((i) => i.id === kEdit.id)] = kEdit;
+    linkBookings(kEdit);
+    saveKinvs(); saveItems(); $('#kInvDialog').close(); render(); toast('원화 인보이스를 저장했어요');
+  });
+  function linkBookings(inv, remove = false) {
+    const ids = new Set(remove ? [] : inv.lines.flatMap((l) => l.bookingIds || []));
+    for (const b of items) {
+      if (ids.has(b.id)) b.krwInvoiceId = inv.id;
+      else if (b.krwInvoiceId === inv.id) delete b.krwInvoiceId;
+    }
+  }
+  $('#kiDelete').onclick = () => {
+    if (!kEdit.id || !confirm(`인보이스 ${kEdit.no}를 삭제할까요?`)) return;
+    linkBookings(kEdit, true); kinvs = kinvs.filter((i) => i.id !== kEdit.id);
+    saveKinvs(); saveItems(); $('#kInvDialog').close(); render(); toast('삭제했어요');
+  };
+  $('#kiCancel').onclick = () => $('#kInvDialog').close();
+
+  // ---------- 인쇄 (PDF로 저장) ----------
+  function printInvoice(inv, withVat = true) {
+    const c = clientOf(inv.clientId) || {};
+    const t = K.totals({ ...inv, taxType: withVat ? inv.taxType : 'zero' });
+    const s = settings;
+    $('#printArea').innerHTML = `
+      <header class="pa-head"><div><b>${esc(s.supName || '(설정에서 공급자 상호 입력)')}</b><br>${esc(s.supAddress)}<br>${s.supPhone ? 'Tel: ' + esc(s.supPhone) : ''}</div>
+        <div class="pa-right">사업자번호 ${esc(s.supBizNo)}<br>대표자 ${esc(s.supCeo)}</div></header>
+      <h1>인보이스</h1>
+      <div class="pa-meta"><div>인보이스 번호 : ${esc(inv.no)}<br>인보이스 발행일 : ${K.dotDate(inv.issueDate)}</div><div>지불기한 : ${K.dotDate(inv.dueDate)}</div></div>
+      <table class="pa-client"><tr><th>고객사</th><td>${esc(c.name)}</td></tr><tr><th>주소</th><td>${esc(c.address)}</td></tr><tr><th>전화번호</th><td>${esc(c.phone)}</td></tr></table>
+      <p class="pa-total">청구 총액 : ${won(t.total)}</p>
+      <table class="pa-lines"><tr><th>상세 내용</th><th>단가(원)</th><th>일수</th><th>소계(원)</th></tr>
+        ${t.lines.map((l) => `<tr><td>${esc(l.desc)}</td><td class="n">${l.unitKrw.toLocaleString('en-US')}</td><td class="n">${l.days || 1}</td><td class="n">${l.amount.toLocaleString('en-US')}</td></tr>`).join('')}
+        ${withVat && inv.taxType !== 'zero' ? `<tr><td>부가세(10%)</td><td></td><td></td><td class="n">${t.vat.toLocaleString('en-US')}</td></tr>` : ''}
+        ${withVat && inv.taxType === 'zero' ? `<tr><td>부가세 (영세율 0%)</td><td></td><td></td><td class="n">0</td></tr>` : ''}
+        <tr class="sum"><td colspan="3">합계</td><td class="n">${t.total.toLocaleString('en-US')}</td></tr></table>
+      <p>위 금액을 아래 기재된 당사 은행 계좌로 송금하여 주시기 바랍니다.</p>
+      <ol class="pa-info">
+        <li>회사 정보: ${esc(s.supName)} · 사업자 번호 ${esc(s.supBizNo)} · 대표자 ${esc(s.supCeo)}<br>주소: ${esc(s.supAddress)}</li>
+        <li>은행 정보: ${esc(s.supBank)} · 계좌 번호 ${esc(s.supAccount)} · 예금주 ${esc(s.supHolder)}</li>
+        ${inv.lines.some((l) => l.currency !== 'KRW') ? `<li>적용 환율: 네이버 환율 ‘현찰 살 때’ 1루블=${inv.rate}원 (${K.dotDate(inv.rateDate || inv.issueDate)}. 현재)</li>` : ''}
+      </ol>
+      ${withVat ? '' : '<p class="pa-note">※ 부가세 제외 금액입니다. 세금계산서 발행 시 부가세 10%가 별도로 청구됩니다.</p>'}
+      <p class="pa-sign">${esc(s.supName)} 대표 ${esc(s.supCeo)}</p>`;
+    const old = document.title;
+    document.title = `인보이스 ${inv.no}${withVat ? '' : ' (부가세 제외)'}`;
+    window.print();
+    setTimeout(() => { document.title = old; }, 1000);
+  }
+
+  // ---------- 고객사 메일 ----------
+  function mailClient(inv) {
+    const c = clientOf(inv.clientId) || {};
+    openMail('고객사 인보이스 메일', K.drafts.clientInvoice(inv, c, settings),
+      '🖨 인보이스 PDF를 먼저 저장해서 첨부하세요. 보낸 뒤 "보냈어요"를 누르면 입금 대기로 넘어갑니다.',
+      () => { inv.sentAt = inv.sentAt || today(); saveKinvs(); });
+  }
+
+  // ---------- 입금 ----------
+  let kPayTarget = null;
+  function openKPay(inv) {
+    kPayTarget = inv;
+    const t = K.totals(inv);
+    $('#kpWho').textContent = `${(clientOf(inv.clientId) || {}).name || ''} · ${inv.no} · 청구 총액 ${won(t.total)}`;
+    $('#kpDate').value = inv.paid ? inv.paid.date : today();
+    $('#kpAmount').value = inv.paid ? inv.paid.amount : t.total;
+    $('#kpPayer').value = inv.paid ? inv.paid.payer || '' : '';
+    updKPay(); $('#kPayDialog').showModal();
+  }
+  function updKPay() {
+    const tmp = { ...kPayTarget, paid: { amount: Number($('#kpAmount').value) } };
+    $('#kpChecks').innerHTML = alertsHtml(K.checkInvoice(tmp, clientOf(kPayTarget.clientId)).filter((x) => /입금/.test(x.msg)));
+  }
+  $('#kpAmount').addEventListener('input', updKPay);
+  $('#kpSave').onclick = () => {
+    const amount = Number($('#kpAmount').value);
+    if (!amount) { toast('입금액을 적어주세요.'); return; }
+    kPayTarget.paid = { date: $('#kpDate').value || today(), amount, payer: $('#kpPayer').value.trim() };
+    if (!kPayTarget.sentAt) kPayTarget.sentAt = kPayTarget.issueDate || today();
+    saveKinvs(); $('#kPayDialog').close(); render(); toast('입금을 기록했어요. 이제 세금계산서를 요청하세요.');
+  };
+  $('#kpClear').onclick = () => { delete kPayTarget.paid; saveKinvs(); $('#kPayDialog').close(); render(); };
+  $('#kpClose').onclick = () => $('#kPayDialog').close();
+
+  // ---------- 세금계산서 ----------
+  let kTaxTarget = null;
+  function openKTax(inv) {
+    kTaxTarget = inv;
+    inv.tax = inv.tax || {};
+    $('#ktWrite').value = inv.tax.writeDate || (inv.paid && inv.paid.date) || inv.issueDate || today();
+    $('#ktApproval').value = inv.tax.approvalNo || ''; $('#ktIssued').value = inv.tax.issuedAt || '';
+    renderKTax(); $('#kTaxDialog').showModal();
+  }
+  function renderKTax() {
+    const sh = K.taxInvoiceSheet({ ...kTaxTarget, tax: { ...kTaxTarget.tax, writeDate: $('#ktWrite').value } }, clientOf(kTaxTarget.clientId) || {});
+    const cell = (label, v) => `<dt>${esc(label)}</dt><dd><button type="button" class="copy" data-copy="${esc(v)}">${esc(v === '' ? '—' : v)}</button></dd>`;
+    const b = sh.buyer;
+    const miss = ['bizNo', 'name', 'ceo', 'address', 'email'].filter((k) => !b[k]);
+    $('#ktSheet').innerHTML = `<div class="prev"><b>${esc(sh.kind)} · ${esc(sh.receipt)}</b>
+      <p class="hint">발급 기한: ${K.dotDate(sh.deadline)} (작성일자가 속한 달의 다음 달 10일)</p>
+      ${miss.length ? alertsHtml([{ level: 'warn', msg: `고객사 정보가 비어 있어요: ${miss.map((k) => ({ bizNo: '사업자번호', name: '상호', ceo: '대표자', address: '주소', email: '이메일' }[k])).join(', ')}. 🏢 고객사에서 채워주세요.` }]) : ''}
+      <dl>${cell('사업자번호', b.bizNo)}${cell('상호', b.name)}${cell('대표자', b.ceo)}${cell('주소', b.address)}${cell('업태', b.bizType)}${cell('종목', b.bizItem)}${cell('이메일', b.email)}${cell('작성일자', K.dotDate(sh.writeDate))}</dl>
+      ${sh.items.map((x, i) => `<b>품목 ${i + 1}</b><dl>${cell('품목', x.name)}${cell('수량', String(x.qty))}${cell('단가', x.unit === '' ? '' : String(x.unit))}${cell('공급가액', String(x.supply))}${cell('세액', String(x.vat))}</dl>`).join('')}
+      <dl>${cell('합계', String(sh.total))}${cell('비고', sh.memo)}</dl></div>`;
+  }
+  $('#ktWrite').addEventListener('change', renderKTax);
+  $('#ktSheet').addEventListener('click', async (e) => {
+    const v = e.target.dataset.copy; if (v == null) return;
+    try { await navigator.clipboard.writeText(v); toast(`복사: ${v}`); } catch { toast('복사하지 못했어요'); }
+  });
+  $('#ktMail').onclick = () => {
+    kTaxTarget.tax.writeDate = $('#ktWrite').value; saveKinvs();
+    const inv = kTaxTarget;
+    $('#kTaxDialog').close();
+    openMail('세금계산서 발급 요청', K.drafts.taxRequest(inv, clientOf(inv.clientId) || {}, settings),
+      `${settings.supCeo ? settings.supCeo + ' 대표님' : '공급자 대표님'}이 이 내용대로 홈택스에서 발급하면 됩니다. 승인번호를 받으면 🧾 화면에 적어주세요.`,
+      () => { inv.tax.requestedAt = today(); saveKinvs(); });
+  };
+  $('#ktSave').onclick = () => {
+    Object.assign(kTaxTarget.tax, { writeDate: $('#ktWrite').value, approvalNo: $('#ktApproval').value.trim(), issuedAt: $('#ktIssued').value || ($('#ktApproval').value.trim() ? today() : '') });
+    saveKinvs(); $('#kTaxDialog').close(); render(); toast(kTaxTarget.tax.approvalNo ? '세금계산서 발급을 기록했어요' : '저장했어요');
+  };
+  $('#ktClose').onclick = () => $('#kTaxDialog').close();
+
+  $('#main').addEventListener('click', (e) => {
+    const el = e.target.closest('[data-k]'); if (!el) return;
+    const inv = kinvs.find((i) => i.id === el.dataset.id);
+    switch (el.dataset.k) {
+      case 'clients': openClients(); break;
+      case 'toggleDone': showKDone = !showKDone; render(); break;
+      case 'edit': openKInv(inv); break;
+      case 'print': printInvoice(inv, true); break;
+      case 'printNoVat': printInvoice(inv, false); break;
+      case 'mail': mailClient(inv); break;
+      case 'pay': openKPay(inv); break;
+      case 'tax': openKTax(inv); break;
+    }
+  });
+
   // ---------- 클릭 처리 ----------
   $('#main').addEventListener('click', (e) => {
     const el = e.target.closest('[data-act]'); if (!el) return;
@@ -498,7 +853,9 @@
 
   // ---------- 설정 ----------
   const S = { hotelName: '#sHotel', hotelContact: '#sHotelContact', hotelEmail: '#sHotelEmail', accountantName: '#sAccName', accountantEmail: '#sAccEmail',
-    signature: '#sSign', rate: '#sRate', breakfast: '#sBreakfast', roomRate: '#sRoom' };
+    signature: '#sSign', rate: '#sRate', breakfast: '#sBreakfast', roomRate: '#sRoom',
+    supName: '#sSupName', supBizNo: '#sSupBizNo', supCeo: '#sSupCeo', supEmail: '#sSupEmail', supAddress: '#sSupAddress', supPhone: '#sSupPhone',
+    supBank: '#sSupBank', supAccount: '#sSupAccount', supHolder: '#sSupHolder', senderName: '#sSender' };
   $('#settingsBtn').onclick = () => {
     for (const [k, sel] of Object.entries(S)) $(sel).value = settings[k] ?? '';
     $('#sAccounts').value = (settings.accounts || []).join(', ');
@@ -513,7 +870,7 @@
   });
   $('#sClose').onclick = () => $('#settingsDialog').close();
   $('#backupBtn').onclick = () => {
-    const blob = new Blob([JSON.stringify({ app: 'booking', version: 1, items, settle, settings }, null, 1)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify({ app: 'booking', version: 2, items, settle, settings, clients, kinvs }, null, 1)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `예약장부-백업-${today()}.json`; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
@@ -525,7 +882,8 @@
       if (d.app !== 'booking' || !Array.isArray(d.items)) throw new Error('예약 장부 백업 파일이 아니에요.');
       if (!confirm(`예약 ${d.items.length}건으로 지금 데이터를 바꿀까요?`)) return;
       items = d.items; settle = d.settle || {}; Object.assign(settings, d.settings || {});
-      saveItems(); saveSettle(); saveSettings(); $('#settingsDialog').close(); render(); toast('백업을 불러왔어요');
+      clients = d.clients || []; kinvs = d.kinvs || [];
+      saveItems(); saveSettle(); saveSettings(); saveClients(); saveKinvs(); $('#settingsDialog').close(); render(); toast('백업을 불러왔어요');
     } catch (err) { toast(err.message || '불러오지 못했어요'); }
     e.target.value = '';
   });
@@ -536,12 +894,13 @@
     $$('.tab').forEach((x) => x.classList.toggle('active', x === t));
     render();
   }));
-  $('#addBtn').onclick = () => openBooking(null);
+  $('#addBtn').onclick = () => (view === 'krw' ? openKInv(null) : openBooking(null));
 
   function render() {
-    $('#setupBanner').hidden = !!(settings.hotelEmail && settings.accountantEmail);
-    $('#addBtn').hidden = view !== 'bookings';
-    if (view === 'bookings') renderBookings(); else renderSettle();
+    $('#setupBanner').hidden = !!(settings.hotelEmail && settings.accountantEmail && settings.supName);
+    $('#addBtn').hidden = view === 'settle';
+    $('#addBtn').textContent = view === 'krw' ? '＋ 원화 인보이스' : '＋ 새 예약';
+    if (view === 'bookings') renderBookings(); else if (view === 'krw') renderKrw(); else renderSettle();
   }
   render();
 
