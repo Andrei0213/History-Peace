@@ -37,18 +37,57 @@
       <h2 id="bTitle">새 예약</h2>
       <label>투숙객 (영문, 여러 명이면 쉼표)<input id="bGuest" placeholder="LEE GILDONG" autocomplete="off"></label>
       <div class="row">
-        <label class="grow">고객사<select id="bClient"></select></label>
-        <label class="grow" style="max-width:90px">인원<input id="bPersons" type="number" inputmode="numeric" min="1" step="1"></label>
-        <label class="grow">판매가 / 1인 1박 (₽)<input id="bSale" type="number" inputmode="decimal" min="0" step="1" placeholder="고객사 기본값"></label>
+        <label class="grow">투숙객 소속회사<input id="bCompany" list="companyList" placeholder="예) ○○건설" autocomplete="off"></label>
+        <label class="grow">고객사 (청구 대상)<select id="bClient"></select></label>
       </div>
+      <datalist id="companyList"></datalist>
       <div class="row">
         <label class="grow">체크인<input id="bIn" type="date" required></label>
         <label class="grow">체크아웃<input id="bOut" type="date" required></label>
       </div>
-      <div class="row">
-        <label class="grow">객실료 / 1박 (₽)<input id="bRate" type="number" inputmode="decimal" min="0" step="1"></label>
-        <label class="grow">조식 / 1박 (₽)<input id="bBreakfast" type="number" inputmode="decimal" min="0" step="1" placeholder="없으면 0"></label>
-      </div>
+      <fieldset class="box">
+        <legend>객실 · 식사</legend>
+        <div class="row">
+          <label class="grow">객실
+            <select id="bType">
+              <option value="ADL">1인 (ADL)</option>
+              <option value="ATWN">2인 (ATWN)</option>
+              <option value="">직접 입력 (요금표 안 씀)</option>
+            </select>
+          </label>
+          <label class="grow" style="max-width:90px">인원<input id="bPersons" type="number" inputmode="numeric" min="1" step="1"></label>
+        </div>
+        <div class="row meals">
+          <label class="check"><input type="checkbox" id="bMealB"> 조식</label>
+          <label class="check"><input type="checkbox" id="bMealL"> 중식</label>
+          <label class="check"><input type="checkbox" id="bMealD"> 석식</label>
+        </div>
+        <div class="row">
+          <label class="grow">객실료 / 1실 1박 (₽)<input id="bRate" type="number" inputmode="decimal" min="0" step="1"></label>
+          <label class="grow">식사 / 1박 합계 (₽)<input id="bBreakfast" type="number" inputmode="decimal" min="0" step="1" placeholder="없으면 0"></label>
+        </div>
+        <p id="bTariff" class="hint"></p>
+      </fieldset>
+      <fieldset class="box">
+        <legend>지불 방법</legend>
+        <div class="row">
+          <label class="grow">고객 → 가르모니야
+            <select id="bPayIn">
+              <option value="">— 미정 —</option>
+              <option value="rub_cash">루블 현금</option>
+              <option value="krw_transfer">원화 이체</option>
+              <option value="rub_transfer">루블 송금</option>
+            </select>
+          </label>
+          <label class="grow">가르모니야 → 호텔
+            <select id="bPayOut">
+              <option value="corporate">법인 지불</option>
+              <option value="rub_cash">루블 현금</option>
+            </select>
+          </label>
+        </div>
+        <label>판매가 / 1인 1박 (₽)<input id="bSale" type="number" inputmode="decimal" min="0" step="1" placeholder="고객사 기본값"></label>
+      </fieldset>
       <p id="bCalc" class="hint"></p>
       <details id="bMore">
         <summary>청구서 · 지불 정보</summary>
@@ -337,9 +376,19 @@
       <label>서명 (러시아어)<input id="sSign" placeholder="예) Иван"></label>
       <div class="row">
         <label class="grow">커미션 비율 (%)<input id="sRate" type="number" min="0" max="100" step="0.1"></label>
-        <label class="grow">기본 조식 / 1박 (₽)<input id="sBreakfast" type="number" min="0" step="1"></label>
-        <label class="grow">기본 객실료 / 1박 (₽)<input id="sRoom" type="number" min="0" step="1"></label>
+        <label class="grow">조식 / 1인 1회 (₽)<input id="sBreakfast" type="number" min="0" step="1"></label>
+        <label class="grow">중식 / 1인 1회 (₽)<input id="sLunch" type="number" min="0" step="1"></label>
+        <label class="grow">석식 / 1인 1회 (₽)<input id="sDinner" type="number" min="0" step="1"></label>
       </div>
+      <p class="hint">객실 요금표 (1실 1박, 식사 불포함) — 박수에 따라 예약 입력 때 자동으로 채워져요.</p>
+      <table class="tariff">
+        <thead><tr><th>숙박 기간</th><th>1인 (ADL)</th><th>2인 (ATWN)</th></tr></thead>
+        <tbody>
+          <tr><td>14박 이상</td><td><input id="tLongADL" type="number" min="0" step="1"></td><td><input id="tLongATWN" type="number" min="0" step="1"></td></tr>
+          <tr><td>7~13박</td><td><input id="tMidADL" type="number" min="0" step="1"></td><td><input id="tMidATWN" type="number" min="0" step="1"></td></tr>
+          <tr><td>7박 미만 (정상요금)</td><td><input id="tStdADL" type="number" min="0" step="1" placeholder="입력"></td><td><input id="tStdATWN" type="number" min="0" step="1" placeholder="입력"></td></tr>
+        </tbody>
+      </table>
       <label>확인된 호텔 계좌 (청구서 계좌가 다르면 경고)<input id="sAccounts" placeholder="20자리, 여러 개면 쉼표"></label>
       <h3>데이터</h3>
       <div class="actions wrap">

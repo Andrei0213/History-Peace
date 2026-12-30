@@ -190,4 +190,43 @@ t('정정 요청 메일: 금액 차이 있을 때만 수정 보고서 요청', (
   assert.ok(d2.body.includes('пояснить') && !d2.body.includes('исправленный'));
 });
 
+// ---------- 2027 요금표 · 식사 · 지불 방법 ----------
+t('요금표: 박수 구간 × 객실 종류 (7박 미만은 정상요금 설정값)', () => {
+  const T = { ...B.DEFAULT_TARIFF, std: { ADL: 6000, ATWN: 7000 } };
+  assert.deepStrictEqual([13, 14, 30].map((n) => B.rateFor('ADL', n).rate), [4700, 4500, 4500]);
+  assert.deepStrictEqual([7, 13, 14].map((n) => B.rateFor('ATWN', n).rate), [5300, 5300, 5000]);
+  assert.strictEqual(B.rateFor('ADL', 6).rate, 0);            // 정상요금 미입력
+  assert.strictEqual(B.rateFor('ADL', 6).tier, 'std');
+  assert.strictEqual(B.rateFor('ATWN', 1, T).rate, 7000);
+});
+
+t('식사: 1인 1회 단가 × 인원, 커미션은 객실료만', () => {
+  const b = { checkIn: '2027-02-01', checkOut: '2027-02-11', roomType: 'ATWN', persons: 2, meals: { b: true, d: true }, roomRate: 5300 };
+  b.breakfast = B.mealsPerNight(b);
+  assert.strictEqual(b.breakfast, (900 + 1050) * 2);
+  assert.strictEqual(B.expectedInvoice(b), (5300 + 3900) * 10);
+  assert.strictEqual(B.commissionOf(b), 5300 * 10 * 0.2);
+  assert.strictEqual(B.mealsPerNight({ persons: 1, meals: {} }), 0);
+  assert.strictEqual(B.mealsPerNight({ persons: 1, meals: { l: true } }, { meals: { b: 0, l: 1100, d: 0 } }), 1100);
+});
+
+t('요금표와 다른 객실료 경고, 현금 지불은 계좌 경고 안 함', () => {
+  const b = { checkIn: '2027-03-01', checkOut: '2027-03-15', roomType: 'ADL', roomRate: 4700, invoiceAccount: '40702810000000000009' };
+  const w = B.checkBooking(b, ['40702810000000000001'], B.DEFAULT_TARIFF);
+  assert.ok(w.some((x) => x.msg.includes('요금표')));
+  assert.ok(w.some((x) => x.level === 'error'));
+  const cash = B.checkBooking({ ...b, roomRate: 4500, payOut: 'rub_cash' }, ['40702810000000000001'], B.DEFAULT_TARIFF);
+  assert.strictEqual(cash.length, 0);
+});
+
+t('호텔 신청서: 객실 종류·식사·소속회사·지불 방법 (러시아어만)', () => {
+  const d = B.drafts.hotelRequest([{ guest: 'KIM TEST', company: 'Test Co', checkIn: '2027-04-01', checkOut: '2027-04-08', roomType: 'ATWN', persons: 2, meals: { b: true, l: true }, payOut: 'rub_cash' }], {});
+  assert.ok(d.body.includes('двухместное') && d.body.includes('завтрак, обед') && d.body.includes('(Test Co)') && d.body.includes('наличными'));
+  assert.ok(d.body.includes('стоимость питания'));
+  assert.ok(!/[가-힣]/.test(d.body));
+  const old = B.drafts.hotelRequest([{ guest: 'A', checkIn: '2026-12-01', checkOut: '2026-12-03', breakfast: 900 }], {});
+  assert.ok(old.body.includes('с завтраком'));             // 예전 예약도 그대로
+  assert.ok(B.isCash({ payOut: 'rub_cash' }) && !B.isCash({ payOut: 'corporate' }) && !B.isCash({}));
+});
+
 console.log(`\n${pass}개 통과`);

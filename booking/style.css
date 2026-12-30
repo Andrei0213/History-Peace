@@ -178,3 +178,13 @@ a.soft { color: var(--ink); text-decoration: none; display: inline-flex; align-i
   #printArea .pa-note { font-size: 9.5pt; }
   #printArea .pa-sign { text-align: right; margin-top: 28px; font-weight: 700; font-size: 12pt; }
 }
+
+/* 객실·지불 묶음 */
+fieldset.box { border: 1px solid var(--line, #e5e7eb); border-radius: 12px; padding: 8px 12px 4px; margin: 10px 0; }
+fieldset.box legend { font-size: .85rem; font-weight: 600; padding: 0 6px; color: var(--accent, #0f766e); }
+.row.meals { gap: 16px; }
+table.tariff { width: 100%; border-collapse: collapse; margin: 6px 0 12px; font-size: .9rem; }
+table.tariff th, table.tariff td { border: 1px solid var(--line, #e5e7eb); padding: 4px 6px; text-align: left; }
+table.tariff input { width: 100%; min-width: 0; }
+.tag { display: inline-block; font-size: .75rem; padding: 1px 6px; border-radius: 999px; background: var(--accent-soft); margin-left: 4px; }
+.tag.cash { background: var(--warn-soft); color: var(--warn); }

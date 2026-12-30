@@ -59,11 +59,44 @@
 
   // ---------- 예약 ----------
   // booking = { id, bookingNo, guest, checkIn, checkOut, roomRate, breakfast, invoiceNo, invoiceTotal, invoiceAccount,
-  //             requestedAt, invoiceAt, payRequestedAt, paidAt, payDoc, cancelled, memo }
+  //             requestedAt, invoiceAt, payRequestedAt, paidAt, payDoc, cancelled, memo,
+  //             roomType, meals, persons, company, payIn, payOut }
   function nights(b) { return nightsBetween(b.checkIn, b.checkOut); }
   function roomAmount(b) { return round2((Number(b.roomRate) || 0) * nights(b)); }
   function expectedInvoice(b) { return round2(((Number(b.roomRate) || 0) + (Number(b.breakfast) || 0)) * nights(b)); }
   function commissionOf(b, rate = DEFAULT_RATE) { return round2(roomAmount(b) * rate); }
+
+  // ---------- 요금표 (1실 1박, 식사 불포함) ----------
+  // booking.roomType: 'ADL'(1인) | 'ATWN'(2인 1실), booking.meals: { b, l, d } (조식·중식·석식, 1인 1회)
+  // booking.breakfast 에는 "1박 식사 합계"(인원 × 고른 식사)를 넣어 예상 청구액 계산에 그대로 씁니다.
+  const ROOM_TYPES = {
+    ADL: { label: '1인 (ADL)', persons: 1, ru: 'одноместное размещение (ADL)' },
+    ATWN: { label: '2인 (ATWN)', persons: 2, ru: 'двухместное размещение (ATWN)' },
+  };
+  const MEALS = { b: { label: '조식', ru: 'завтрак' }, l: { label: '중식', ru: 'обед' }, d: { label: '석식', ru: 'ужин' } };
+  // 2027년 요금 (std = 7박 미만 정상요금: 사용자가 설정에서 입력)
+  const DEFAULT_TARIFF = {
+    long: { ADL: 4500, ATWN: 5000 },
+    mid: { ADL: 4700, ATWN: 5300 },
+    std: { ADL: '', ATWN: '' },
+    meals: { b: 900, l: 1050, d: 1050 },
+  };
+  const TIERS = { long: '14박 이상', mid: '7~13박', std: '7박 미만 (정상요금)' };
+  const tierOf = (n) => (n >= 14 ? 'long' : n >= 7 ? 'mid' : 'std');
+  function rateFor(roomType, n, tariff = DEFAULT_TARIFF) {
+    const tier = tierOf(Number(n) || 0);
+    return { tier, label: TIERS[tier], rate: Number(((tariff || {})[tier] || {})[roomType]) || 0 };
+  }
+  const mealsOf = (b) => Object.keys(MEALS).filter((k) => b && b.meals && b.meals[k]);
+  function mealsPerNight(b, tariff = DEFAULT_TARIFF) {
+    const prices = (tariff && tariff.meals) || DEFAULT_TARIFF.meals;
+    return round2(mealsOf(b).reduce((s, k) => s + (Number(prices[k]) || 0), 0) * (Number(b.persons) || 1));
+  }
+  // 지불 방법
+  const PAY_IN = { rub_cash: '루블 현금', krw_transfer: '원화 이체', rub_transfer: '루블 송금' };   // 고객 → 가르모니야
+  const PAY_OUT = { rub_cash: '루블 현금', corporate: '법인 지불' };                             // 가르모니야 → 호텔
+  const PAY_OUT_RU = { rub_cash: 'наличными', corporate: 'безналичный расчёт от организации' };
+  const isCash = (b) => b && b.payOut === 'rub_cash';
 
   const STAGES = [
     { id: 'new', label: '의뢰 접수', next: '호텔에 신청서 보내기' },
@@ -90,16 +123,22 @@
   }
 
   // 예약 정보 점검 (청구서 금액·계좌)
-  function checkBooking(b, knownAccounts = []) {
+  function checkBooking(b, knownAccounts = [], tariff = null) {
     const out = [];
     if (b.checkIn && b.checkOut && nights(b) <= 0) out.push({ level: 'error', msg: '체크아웃이 체크인보다 빠르거나 같아요.' });
     if (b.invoiceTotal && b.roomRate) {
       const exp = expectedInvoice(b);
       if (!near(exp, b.invoiceTotal)) {
-        out.push({ level: 'warn', msg: `청구 금액 ${fmt(b.invoiceTotal)}이 예상 금액 ${fmt(exp)}(박수 ${nights(b)} × (객실 ${fmt(b.roomRate)} + 조식 ${fmt(b.breakfast || 0)}))과 달라요.` });
+        out.push({ level: 'warn', msg: `청구 금액 ${fmt(b.invoiceTotal)}이 예상 금액 ${fmt(exp)}(박수 ${nights(b)} × (객실 ${fmt(b.roomRate)} + 식사 ${fmt(b.breakfast || 0)}))과 달라요.` });
       }
     }
-    if (b.invoiceAccount && knownAccounts.length && !knownAccounts.includes(b.invoiceAccount)) {
+    if (tariff && b.roomType && b.roomRate && nights(b) > 0) {
+      const t = rateFor(b.roomType, nights(b), tariff);
+      if (t.rate && !near(t.rate, b.roomRate)) {
+        out.push({ level: 'warn', msg: `객실료 ${fmt(b.roomRate)}이 요금표(${t.label}, ${ROOM_TYPES[b.roomType].label}) ${fmt(t.rate)}와 달라요.` });
+      }
+    }
+    if (!isCash(b) && b.invoiceAccount && knownAccounts.length && !knownAccounts.includes(b.invoiceAccount)) {
       out.push({ level: 'error', msg: `⚠️ 청구서의 입금 계좌(${b.invoiceAccount})가 지금까지와 달라요. 송금 전에 호텔에 전화로 꼭 확인하세요.` });
     }
     return out;
@@ -324,12 +363,15 @@
   const drafts = {
     hotelRequest(list, s = {}) {
       list = [].concat(list);
-      const lines = list.map((b) => `— ${b.guest || '___'}: заезд ${ruDate(b.checkIn)}, выезд ${ruDate(b.checkOut)} (${nights(b)} сут.)${b.breakfast ? ', с завтраком' : ''}`);
+      const mealRu = (b) => { const m = mealsOf(b); return m.length ? ', питание: ' + m.map((k) => MEALS[k].ru).join(', ') : (b.breakfast && !b.roomType ? ', с завтраком' : ''); };
+      const lines = list.map((b) => `— ${b.guest || '___'}${b.company ? ` (${b.company})` : ''}: заезд ${ruDate(b.checkIn)}, выезд ${ruDate(b.checkOut)} (${nights(b)} сут.)` +
+        `${b.roomType && ROOM_TYPES[b.roomType] ? ', ' + ROOM_TYPES[b.roomType].ru : ''}${mealRu(b)}${b.payOut && PAY_OUT_RU[b.payOut] ? ', оплата ' + PAY_OUT_RU[b.payOut] : ''}`);
+      const anyMeal = list.some((b) => mealsOf(b).length || (b.breakfast && !b.roomType));
       return {
         to: s.hotelEmail || '',
         subject: `Заявка на бронирование проживания (${rangeOf(list)}) ${guestsOf(list)}`,
         body: `Добрый день${s.hotelContact ? ', ' + s.hotelContact : ''}!\n\nНаправляю заявку на бронирование проживания:\n${lines.join('\n')}\n` +
-          (list.some((b) => b.breakfast) ? '\nПожалуйста, включите стоимость завтрака в счёт.\n' : '') +
+          (anyMeal ? '\nПожалуйста, включите стоимость питания в счёт.\n' : '') +
           `\nПрошу выставить счёт на оплату.` + sign(s),
       };
     },
@@ -376,7 +418,8 @@
 
   const api = {
     DEFAULT_RATE, STAGES, toYmd, toNum, nightsBetween, monthOf, ruDate, ddmm, normNo, splitNos, fmt, ruMonth,
-    nights, roomAmount, expectedInvoice, commissionOf, stageOf, waitingDays, checkBooking,
+    nights, roomAmount, expectedInvoice, commissionOf, stageOf,
+    ROOM_TYPES, MEALS, DEFAULT_TARIFF, TIERS, tierOf, rateFor, mealsOf, mealsPerNight, PAY_IN, PAY_OUT, isCash, waitingDays, checkBooking,
     bookingsForMonth, expectedForMonth, parseAgentReport, parseTsv, reconcile, parseInvoiceText, pdfItemsToText, drafts,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

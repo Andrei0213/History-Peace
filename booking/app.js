@@ -23,7 +23,8 @@
   let kinvs = load('booking.krw.v1', []);
   const settings = Object.assign({
     hotelName: '', hotelContact: '', hotelEmail: '', accountantName: '', accountantEmail: '', signature: '',
-    rate: 20, breakfast: 900, roomRate: '', accounts: [],
+    rate: 20, breakfast: 900, lunch: 1050, dinner: 1050, accounts: [],
+    tariff: JSON.parse(JSON.stringify({ long: B.DEFAULT_TARIFF.long, mid: B.DEFAULT_TARIFF.mid, std: B.DEFAULT_TARIFF.std })),
     supName: '', supBizNo: '', supCeo: '', supEmail: '', supAddress: '', supPhone: '', supBank: '', supAccount: '', supHolder: '', senderName: '',
   }, load(SET_KEY, {}));
   const saveItems = () => { try { localStorage.setItem(KEY, JSON.stringify(items)); } catch { toast('저장 공간이 부족해요. 백업 후 정리해 주세요.'); } };
@@ -34,6 +35,8 @@
   const clientOf = (id) => clients.find((c) => c.id === id);
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const rate = () => (Number(settings.rate) || 20) / 100;
+  // 요금표 + 식사 단가 (설정값)
+  const tariff = () => ({ ...settings.tariff, meals: { b: Number(settings.breakfast) || 0, l: Number(settings.lunch) || 0, d: Number(settings.dinner) || 0 } });
 
   // ---------- 날짜·숫자 ----------
   const pad = (n) => String(n).padStart(2, '0');
@@ -103,11 +106,14 @@
     const wait = B.waitingDays(b, today());
     const late = WAIT_WARN[st] && wait >= WAIT_WARN[st];
     const badgeCls = st === 'paid' ? 'done' : st === 'cancelled' ? '' : late ? 'err' : (st === 'requested' || st === 'awaiting_proof') ? 'wait' : '';
-    const badge = `${STAGE[st].label}${wait && (st === 'requested' || st === 'awaiting_proof') ? ` · ${wait}일째` : ''}`;
+    const stLabel = st === 'invoiced' && B.isCash(b) ? '현금 지불 필요' : STAGE[st].label;
+    const badge = `${stLabel}${wait && (st === 'requested' || st === 'awaiting_proof') ? ` · ${wait}일째` : ''}`;
     const n = B.nights(b);
     const meta = [
       `<span>📅 <b>${md(b.checkIn)} → ${md(b.checkOut)}</b> (${n}박)</span>`,
-      b.roomRate ? `<span>객실 <b>${rub(b.roomRate)}</b>${b.breakfast ? ` + 조식 ${rub(b.breakfast)}` : ''}</span>` : '',
+      b.company ? `<span>👷 <b>${esc(b.company)}</b></span>` : '',
+      b.roomType || b.roomRate ? `<span>${b.roomType && B.ROOM_TYPES[b.roomType] ? esc(B.ROOM_TYPES[b.roomType].label) + ' · ' : ''}객실 <b>${rub(b.roomRate || 0)}</b>${b.breakfast ? ` + ${B.mealsOf(b).length ? B.mealsOf(b).map((k) => B.MEALS[k].label).join('·') : '식사'} ${rub(b.breakfast)}` : ''}</span>` : '',
+      b.payIn || b.payOut ? `<span>${b.payIn ? `고객 ${esc(B.PAY_IN[b.payIn] || '')}` : ''}${b.payIn && b.payOut ? ' → ' : ''}${b.payOut ? `<span class="tag ${B.isCash(b) ? 'cash' : ''}">호텔 ${esc(B.PAY_OUT[b.payOut] || '')}</span>` : ''}</span>` : '',
       b.bookingNo ? `<span>예약 № <b>${esc(b.bookingNo)}</b></span>` : '',
       b.invoiceTotal ? `<span>청구 <b>${rub(b.invoiceTotal)}</b></span>` : '',
       b.paidAt ? `<span>지불 ${md(b.paidAt)}${b.payDoc ? ` · ПП ${esc(b.payDoc)}` : ''}</span>` : '',
@@ -118,11 +124,13 @@
     ].filter(Boolean).join('');
     const acts = {
       new: `<button class="go" data-act="request" data-id="${b.id}">📨 호텔에 신청서 메일</button>`,
-      requested: `<button class="go" data-act="invoice" data-id="${b.id}">🧾 청구서 넣기</button><button data-act="request" data-id="${b.id}">신청서 다시 보기</button>`,
-      invoiced: `<button class="go" data-act="pay" data-id="${b.id}">💸 부갈테르에게 지불 지시</button><label><input type="checkbox" data-act="select" data-id="${b.id}" ${selected.has(b.id) ? 'checked' : ''}> 묶기</label>`,
+      requested: `<button class="go" data-act="invoice" data-id="${b.id}">🧾 청구서 넣기</button>${B.isCash(b) ? `<button data-act="paid" data-id="${b.id}">💵 현금 지불 기록</button>` : ''}<button data-act="request" data-id="${b.id}">신청서 다시 보기</button>`,
+      invoiced: B.isCash(b)
+        ? `<button class="go" data-act="paid" data-id="${b.id}">💵 현금 지불 기록</button>`
+        : `<button class="go" data-act="pay" data-id="${b.id}">💸 부갈테르에게 지불 지시</button><label><input type="checkbox" data-act="select" data-id="${b.id}" ${selected.has(b.id) ? 'checked' : ''}> 묶기</label>`,
       awaiting_proof: `<button class="go" data-act="paid" data-id="${b.id}">✅ 지불 완료 기록</button><button data-act="pay" data-id="${b.id}">지시 메일 다시 보기</button>`,
     }[st] || '';
-    const checks = st === 'cancelled' ? [] : B.checkBooking(b, settings.accounts);
+    const checks = st === 'cancelled' ? [] : B.checkBooking(b, settings.accounts, tariff());
     if (late) checks.unshift({ level: 'warn', msg: st === 'requested' ? `청구서가 ${wait}일째 오지 않았어요. 호텔에 확인해 보세요.` : `지불 증빙이 ${wait}일째 오지 않았어요. 부갈테르에게 확인해 보세요.` });
     return `<article class="bk">
       <div class="bk-top"><div class="who">${esc(b.guest || '(이름 없음)')}${b.memo ? `<small>${esc(b.memo)}</small>` : ''}</div><span class="badge ${badgeCls}">${esc(badge)}</span></div>
@@ -137,6 +145,8 @@
   const F = { guest: '#bGuest', checkIn: '#bIn', checkOut: '#bOut', roomRate: '#bRate', breakfast: '#bBreakfast', bookingNo: '#bNo', invoiceNo: '#bInvNo',
     invoiceTotal: '#bInvTotal', invoiceAt: '#bInvAt', invoiceAccount: '#bAcc', requestedAt: '#bReqAt', payRequestedAt: '#bPayReqAt', paidAt: '#bPaidAt', payDoc: '#bPayDoc', memo: '#bMemo' };
   F.saleRate = '#bSale'; F.persons = '#bPersons';
+  F.company = '#bCompany'; F.roomType = '#bType'; F.payIn = '#bPayIn'; F.payOut = '#bPayOut';
+  const MEAL_BOX = { b: '#bMealB', l: '#bMealL', d: '#bMealD' };
   const NUMS = ['roomRate', 'breakfast', 'invoiceTotal', 'saleRate', 'persons'];
   function fillClientSelect(sel, value, emptyLabel = '— 없음 —') {
     $(sel).innerHTML = `<option value="">${emptyLabel}</option>` + clients.map((c) => `<option value="${c.id}" ${c.id === value ? 'selected' : ''}>${esc(c.name)} (${esc(c.code)})</option>`).join('');
@@ -144,11 +154,15 @@
 
   function openBooking(b) {
     editing = b ? b.id : null;
-    const d = b || { roomRate: settings.roomRate, breakfast: settings.breakfast };
+    const d = b || { roomType: 'ADL', persons: 1, meals: { b: true }, payIn: '', payOut: 'corporate' };
     $('#bTitle').textContent = b ? '예약 수정' : '새 예약';
     for (const [k, sel] of Object.entries(F)) $(sel).value = d[k] ?? '';
+    $('#bType').value = d.roomType || '';          // 예전 예약: 직접 입력
+    $('#bPayOut').value = d.payOut || 'corporate';
+    for (const [k, sel] of Object.entries(MEAL_BOX)) $(sel).checked = !!(d.meals && d.meals[k]);
+    $('#companyList').innerHTML = [...new Set(items.map((x) => x.company).filter(Boolean))].sort().map((c) => `<option value="${esc(c)}">`).join('');
     fillClientSelect('#bClient', d.clientId || '');
-    if (!b) $('#bPersons').value = 1;
+    if (!b) { $('#bPersons').value = 1; applyTariff(); }
     $('#bCancelled').checked = !!d.cancelled;
     $('#bDelete').hidden = !b;
     $('#bMore').open = !!b && B.stageOf(b) !== 'new';
@@ -165,7 +179,31 @@
     o.bookingNo = B.normNo(o.bookingNo);
     o.cancelled = $('#bCancelled').checked;
     o.clientId = $('#bClient').value;
+    o.meals = Object.fromEntries(Object.entries(MEAL_BOX).filter(([, sel]) => $(sel).checked).map(([k]) => [k, true]));
+    o.company = o.company.replace(/\s+/g, ' ');
     return o;
+  }
+  // 요금표 적용: 객실 종류·박수로 객실료, 인원·식사로 1박 식사 합계
+  function applyTariff({ rate: doRate = true, meals: doMeals = true } = {}) {
+    const o = formBooking();
+    const t = tariff();
+    if (doRate && o.roomType) {
+      const r = B.rateFor(o.roomType, B.nights(o), t);
+      if (B.nights(o) > 0 && r.rate) $('#bRate').value = r.rate;
+    }
+    if (doMeals && (o.roomType || B.mealsOf(o).length)) $('#bBreakfast').value = B.mealsPerNight(o, t) || '';
+    updateCalc();
+  }
+  function tariffHint(o) {
+    if (!o.roomType) return '요금표를 쓰지 않고 객실료를 직접 적는 예약이에요.';
+    const n = B.nights(o);
+    if (!n) return '체크인·체크아웃을 넣으면 요금표 금액이 채워져요.';
+    const r = B.rateFor(o.roomType, n, tariff());
+    const m = B.mealsOf(o);
+    const t = tariff();
+    const mealTxt = m.length ? ` · 식사 ${m.map((k) => `${B.MEALS[k].label} ${rub(t.meals[k])}`).join(' + ')} × ${o.persons || 1}명` : ' · 식사 없음';
+    if (!r.rate) return `⚠️ ${r.label}: ${B.ROOM_TYPES[o.roomType].label} 정상요금이 설정에 없어요. 객실료를 직접 적거나 ⚙️ 설정의 요금표에 넣어주세요.${mealTxt}`;
+    return `요금표 ${r.label} · ${B.ROOM_TYPES[o.roomType].label} ${rub(r.rate)}${mealTxt}`;
   }
   function updateCalc() {
     const o = formBooking();
@@ -174,9 +212,17 @@
       ? `${n}박 · 객실료 ${rub(B.roomAmount(o))}${o.breakfast ? ` · 예상 청구 ${rub(B.expectedInvoice(o))}` : ''} · 커미션 ${rub(B.commissionOf(o, rate()))} (${Number(o.checkOut.slice(5, 7))}월 정산)`
       : '';
     const cur = editing ? items.find((x) => x.id === editing) : {};
-    $('#bChecks').innerHTML = alertsHtml(B.checkBooking({ ...cur, ...o }, settings.accounts));
+    $('#bTariff').textContent = tariffHint(o);
+    $('#bChecks').innerHTML = alertsHtml(B.checkBooking({ ...cur, ...o }, settings.accounts, tariff()));
   }
   $('#bookingForm').addEventListener('input', updateCalc);
+  $('#bType').addEventListener('change', () => {
+    const rt = B.ROOM_TYPES[$('#bType').value];
+    if (rt) $('#bPersons').value = rt.persons;
+    applyTariff();
+  });
+  for (const sel of ['#bIn', '#bOut']) $(sel).addEventListener('change', () => applyTariff({ meals: false }));
+  for (const sel of [...Object.values(MEAL_BOX), '#bPersons']) $(sel).addEventListener('change', () => applyTariff({ rate: false }));
   $('#bClient').addEventListener('change', () => {
     const c = clientOf($('#bClient').value);
     if (c && c.hotelRate && !$('#bSale').value) { $('#bSale').value = c.hotelRate; updateCalc(); }
@@ -233,6 +279,12 @@
       () => { b.requestedAt = b.requestedAt || today(); saveItems(); });
   }
   function mailPay(list) {
+    const cash = list.filter(B.isCash);
+    if (cash.length) {
+      list = list.filter((b) => !B.isCash(b));
+      toast(`호텔에 현금으로 내는 예약 ${cash.length}건은 지불 지시에서 뺐어요.`);
+      if (!list.length) return;
+    }
     const missing = list.filter((b) => !b.invoiceNo || !b.invoiceTotal);
     if (missing.length) { toast('청구서 번호와 금액을 먼저 넣어주세요.'); return; }
     const danger = list.flatMap((b) => B.checkBooking(b, settings.accounts)).filter((x) => x.level === 'error');
@@ -670,7 +722,7 @@
     const list = items.filter((b) => b.clientId === cid && !b.cancelled && !used.has(b.id) && (!b.krwInvoiceId || b.krwInvoiceId === kEdit.id))
       .sort((a, b) => (a.checkIn || '').localeCompare(b.checkIn || ''));
     $('#kiBookPick').innerHTML = list.length ? `<div class="prev"><b>청구할 예약을 고르세요</b>${list.map((b) => `
-      <label class="check"><input type="checkbox" value="${b.id}" checked> ${esc(b.guest || '?')} ${md(b.checkIn)}→${md(b.checkOut)} (${B.nights(b)}박, ${b.persons || 1}인)${b.saleRate ? ` · ${rub(b.saleRate)}` : ' · <b style="color:var(--err)">판매가 없음</b>'}</label>`).join('')}
+      <label class="check"><input type="checkbox" value="${b.id}" ${b.payIn && b.payIn !== 'krw_transfer' ? '' : 'checked'}> ${esc(b.guest || '?')}${b.company ? ` (${esc(b.company)})` : ''} ${md(b.checkIn)}→${md(b.checkOut)} (${B.nights(b)}박, ${b.persons || 1}인)${b.saleRate ? ` · ${rub(b.saleRate)}` : ' · <b style="color:var(--err)">판매가 없음</b>'}${b.payIn && b.payIn !== 'krw_transfer' ? ` <span class="tag cash">고객 ${esc(B.PAY_IN[b.payIn])}</span>` : ''}</label>`).join('')}
       <div class="actions"><span class="spacer"></span><button type="button" class="primary" id="kiPickApply">선택한 예약 넣기</button></div></div>`
       : '<div class="alert info">이 고객사로 지정된, 아직 청구하지 않은 예약이 없어요. 예약 카드의 "수정"에서 고객사를 지정하세요.</div>';
     const btn = $('#kiPickApply');
@@ -853,18 +905,23 @@
 
   // ---------- 설정 ----------
   const S = { hotelName: '#sHotel', hotelContact: '#sHotelContact', hotelEmail: '#sHotelEmail', accountantName: '#sAccName', accountantEmail: '#sAccEmail',
-    signature: '#sSign', rate: '#sRate', breakfast: '#sBreakfast', roomRate: '#sRoom',
+    signature: '#sSign', rate: '#sRate', breakfast: '#sBreakfast', lunch: '#sLunch', dinner: '#sDinner',
     supName: '#sSupName', supBizNo: '#sSupBizNo', supCeo: '#sSupCeo', supEmail: '#sSupEmail', supAddress: '#sSupAddress', supPhone: '#sSupPhone',
     supBank: '#sSupBank', supAccount: '#sSupAccount', supHolder: '#sSupHolder', senderName: '#sSender' };
   $('#settingsBtn').onclick = () => {
     for (const [k, sel] of Object.entries(S)) $(sel).value = settings[k] ?? '';
     $('#sAccounts').value = (settings.accounts || []).join(', ');
+    for (const tier of ['long', 'mid', 'std']) for (const rt of ['ADL', 'ATWN']) $(`#t${tier[0].toUpperCase() + tier.slice(1)}${rt}`).value = (settings.tariff[tier] || {})[rt] ?? '';
     $('#settingsDialog').showModal();
   };
   $('#settingsForm').addEventListener('submit', (e) => {
     e.preventDefault();
     for (const [k, sel] of Object.entries(S)) settings[k] = $(sel).value.trim();
     settings.rate = Number(settings.rate) || 20;
+    for (const tier of ['long', 'mid', 'std']) {
+      settings.tariff[tier] = {};
+      for (const rt of ['ADL', 'ATWN']) { const v = $(`#t${tier[0].toUpperCase() + tier.slice(1)}${rt}`).value.trim(); settings.tariff[tier][rt] = v === '' ? '' : Number(v); }
+    }
     settings.accounts = $('#sAccounts').value.split(/[,\s]+/).map((x) => x.replace(/\D/g, '')).filter((x) => x.length === 20);
     saveSettings(); $('#settingsDialog').close(); render(); toast('설정을 저장했어요');
   });
