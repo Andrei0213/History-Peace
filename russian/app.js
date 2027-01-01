@@ -31,15 +31,16 @@
 
   const STEPS = [
     ['복습', 2, '저장한 단어 다시 보기', '잊을 때쯤 다시 나와요'],
-    ['단어', 2, '오늘 뉴스의 핵심 단어', '아는지 헷갈리는지 고르면 단어장에 저장돼요'],
-    ['읽기', 3, '뉴스 읽고 듣기', '낱말을 누르면 뜻이, 문장 옆 버튼을 누르면 소리가 나와요'],
+    ['단어', 1, '오늘 뉴스의 핵심 단어', '아는지 헷갈리는지 고르면 단어장에 저장돼요'],
+    ['읽기', 2, '뉴스 읽고 듣기', '낱말을 누르면 뜻이, 문장 옆 버튼을 누르면 소리가 나와요'],
+    ['쉐도잉', 2, '따라 말하기 (쉐도잉)', '한 문장씩 듣고 바로 따라 말해요. 속도와 횟수를 고를 수 있어요'],
     ['문법', 1, '문법 한 가지', '오늘 글에 나온 표현 하나만 봐요'],
     ['문제', 1, '확인 문제', '내용·단어·문법을 짧게 확인해요'],
     ['쓰기', 1, '한 문장 쓰기', 'Claude가 바로 고쳐 줘요'],
   ];
   const today = () => C.ymd(new Date());
   const niceDate = (s) => new Intl.DateTimeFormat('ko-KR', { month: 'long', day: 'numeric', weekday: 'long' }).format(C.parse(s));
-  const S = { ready: false, failed: '', set: { level: 'B1', topic: 'auto', rate: 0.85, stress: true }, words: new Map(), days: new Map(), lessons: new Map(), making: '', err: '', run: null, search: '' };
+  const S = { ready: false, failed: '', set: { level: 'B1', topic: 'auto', rate: 0.85, stress: true, shRate: 0.85, shMode: 'after', shTimes: 2 }, words: new Map(), days: new Map(), lessons: new Map(), making: '', err: '', run: null, search: '' };
   let db = null, sample = null, tts = null, noStore = false;
 
   const ru = (s) => S.set.stress ? s : C.strip(s);
@@ -69,25 +70,29 @@
   const clean = ({ id, ...w }) => w;
   const putWord = (w) => { S.words.set(w.id, w); save('words/' + w.id, clean(w)); };
   const makeWord = (v) => ({ id: C.wordId(v.ru), ru: v.ru, ko: v.ko, info: v.info || '', ex_ru: v.ex_ru || '', ex_ko: v.ex_ko || '', added: today() });
-  const putDay = () => { const r = S.run; if (!r || r.again) return; const d = { date: r.date, title: r.lesson.title_ko, step: r.step, done: !!r.done, seconds: Math.round(r.sec), score: r.score ?? null, total: r.lesson.quiz.length }; S.days.set(r.date, d); save('days/' + r.date, d); };
+  const putDay = () => { const r = S.run; if (!r || r.again) return; const d = { date: r.date, title: r.lesson.title_ko, v: 2, step: r.step, done: !!r.done, seconds: Math.round(r.sec), score: r.score ?? null, total: r.lesson.quiz.length }; S.days.set(r.date, d); save('days/' + r.date, d); };
 
   // ---------- 소리 ----------
   const canSpeak = () => tts || ('speechSynthesis' in window && speechSynthesis.getVoices().some((v) => v.lang.startsWith('ru')));
-  const say = async (lines, onLine) => {
+  const say = async (lines, onLine, rate = S.set.rate) => {   // 끝까지 읽었으면 true
     lines = [].concat(lines).map(C.strip);
     if (tts) {
-      say.on = onLine;
-      try { await tts.speak(lines.map((text, i) => ({ text, id: String(i), language: 'ru', rate: +S.set.rate }))); }
+      say.on = onLine; let ok = false;
+      try { await tts.speak(lines.map((text, i) => ({ text, id: String(i), language: 'ru', rate: +rate }))); ok = true; }
       catch (e) { if (e?.code === 'rate_limited') toast('잠시 후에 다시 들어 주세요.'); else if (e?.code === 'not_granted') toast('소리 사용이 꺼져 있어요.'); }
       if (say.on === onLine) { say.on = null; onLine?.(-1); }
-      return;
+      return ok;
     }
     const v = 'speechSynthesis' in window && speechSynthesis.getVoices().find((x) => x.lang.startsWith('ru'));
-    if (!v) return toast('이 기기에서는 러시아어 음성을 쓸 수 없어요.');
+    if (!v) { toast('이 기기에서는 러시아어 음성을 쓸 수 없어요.'); return false; }
     speechSynthesis.cancel();
-    lines.forEach((text, i) => { const u = new SpeechSynthesisUtterance(text); u.voice = v; u.lang = 'ru-RU'; u.rate = +S.set.rate; u.onstart = () => onLine?.(i); if (i === lines.length - 1) u.onend = () => onLine?.(-1); speechSynthesis.speak(u); });
+    return new Promise((done) => lines.forEach((text, i) => {
+      const u = new SpeechSynthesisUtterance(text); u.voice = v; u.lang = 'ru-RU'; u.rate = +rate; u.onstart = () => onLine?.(i); u.onerror = () => done(false);
+      if (i === lines.length - 1) u.onend = () => { onLine?.(-1); done(true); }; speechSynthesis.speak(u);
+    }));
   };
-  const hush = () => { try { tts ? tts.stop() : window.speechSynthesis?.cancel(); } catch { /* 이미 멈춤 */ } };
+  let shadowRun = 0;   // 값이 바뀌면 진행 중이던 쉐도잉이 멈춘다
+  const hush = () => { shadowRun++; try { tts ? tts.stop() : window.speechSynthesis?.cancel(); } catch { /* 이미 멈춤 */ } };
   const player = (text, label = '듣기') => h('button', { class: 'play', type: 'button', 'aria-label': label, onclick: () => say(text) }, icon());
 
   // ---------- 수업 만들기 ----------
@@ -129,18 +134,19 @@
       sample && h('button', { class: 'main', onclick: make }, '오늘 뉴스로 수업 만들기')];
     main.replaceChildren(h('section', { class: 'hero' }, h('div', { class: 'in' }, h('div', {}, body), art())),
       h('section', { class: 'plan' }, h('h2', {}, n && !day?.done ? `${n}일 연속, 오늘도 이어가 볼까요` : '10분은 이렇게 써요'),
-        h('ol', {}, STEPS.map(([, m, a, b], i) => h('li', {}, h('b', {}, m + '분'), h('div', {}, h('b', {}, i === 0 && S.ready ? (due ? `${a} (${due}개)` : a + ' (오늘은 없음)') : a), h('span', {}, b)))))));
+        h('ol', {}, STEPS.map(([, m, a, b], i) => h('li', {}, h('b', {}, m + '분'), h('div', {}, L && !S.making && (i || due) ? h('button', { class: 'jump', onclick: () => start(L, day?.done, i) }, i ? a : `${a} (${due}개)`) : h('b', {}, i === 0 && S.ready ? a + ' (오늘은 없음)' : a), h('span', {}, b)))))));
   };
 
   // ---------- 수업 진행 ----------
-  const start = (lesson, again) => {
+  const start = (lesson, again, at) => {
     const day = !again && S.days.get(lesson.date);
-    const review = again ? [] : C.dueWords([...S.words.values()], today());
-    S.run = { lesson, date: lesson.date, again: !!again, step: day?.step ?? 0, sec: day?.seconds || 0, review, ri: 0, vi: 0, open: false, picks: {}, score: day?.score ?? null, ko: false, fix: null, done: false };
+    const review = again && at !== 0 ? [] : C.dueWords([...S.words.values()], today());
+    S.run = { lesson, date: lesson.date, again: !!again, step: at ?? (day ? day.step + (!day.v && day.step > 2 ? 1 : 0) : again ? 1 : 0),   // 쉐도잉이 생기기 전 기록은 한 칸 밀어 준다
+      sec: day?.seconds || 0, review, ri: 0, vi: 0, open: false, picks: {}, score: day?.score ?? null, ko: false, fix: null, done: false };
     if (S.run.step === 0 && !review.length) S.run.step = 1;
     putDay(); step();
   };
-  const go = (n) => { hush(); $('#gloss').hidden = true; const r = S.run; r.step = n; r.open = false; if (n >= STEPS.length) r.done = true; putDay(); step(); scrollTo(0, 0); };
+  const go = (n) => { hush(); $('#gloss').hidden = true; const r = S.run; r.step = n; r.open = false; if (n === 1) r.vi = 0; if (n >= STEPS.length) r.done = true; putDay(); step(); scrollTo(0, 0); };
   const leave = () => { hush(); putDay(); S.run = null; $('#gloss').hidden = true; location.hash = '#today'; route(); scrollTo(0, 0); };
   const clock = (s) => { const left = Math.max(0, 600 - Math.floor(s)); return left ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '10분 완료'; };
   let tick = Date.now();
@@ -185,6 +191,42 @@
         h('button', { onclick: (e) => { r.ko = !r.ko; rows.forEach((x) => x.querySelector('.ko').hidden = !r.ko); e.target.textContent = r.ko ? '해석 숨기기' : '해석 보기'; } }, r.ko ? '해석 숨기기' : '해석 보기')),
       h('div', { class: 'text' }, rows), sources(L)];
     },
+    (r) => {
+      const L = r.lesson.sentences, n = () => L[r.si];
+      r.si ??= 0;
+      const big = h('div', { class: 'ru', lang: 'ru' }), ko = h('div', { class: 'soft' }), count = h('div', { class: 'soft' }), state = h('b', { role: 'status' }), fill = h('span');
+      const go1 = h('button', { class: 'main', type: 'button' });
+      const draw = (phase = '', time = 0, rep = 0) => {
+        big.textContent = ru(n().ru); ko.textContent = n().ko; count.textContent = `문장 ${r.si + 1} / ${L.length}${rep ? ` · ${rep} / ${S.set.shTimes}번째` : ''}`;
+        state.textContent = { listen: S.set.shMode === 'after' ? '잘 들으세요' : '소리에 겹쳐 바로 따라 말하세요', speak: '지금 따라 말하세요', end: '모두 마쳤어요. 한 번 더 해도 좋아요.' }[phase] || '시작을 누르고 소리 내어 따라 말해 보세요';
+        state.className = phase; go1.textContent = phase && phase !== 'end' ? '멈추기' : phase === 'end' ? '처음부터 다시' : '시작';
+        fill.getAnimations().forEach((a) => a.cancel()); if (phase === 'speak') fill.animate([{ width: '0%' }, { width: '100%' }], { duration: time });
+      };
+      const stop = () => { hush(); draw(); };
+      const play = async () => {
+        hush(); const me = shadowRun, live = () => me === shadowRun, rest = (ms) => new Promise((f) => setTimeout(f, ms));
+        for (; r.si < L.length; r.si++) {
+          for (let k = 1; k <= S.set.shTimes; k++) {
+            draw('listen', 0, k); const t0 = Date.now(), len = C.strip(n().ru).length;
+            const ok = await say(n().ru, null, S.set.shRate);
+            if (!live()) return; if (!ok) return draw();
+            // 따라 말할 시간: 들은 길이만큼 + 1초 (연결 지연은 글자 수로 상한을 둔다)
+            const gap = S.set.shMode === 'after' ? Math.min(Math.max(Date.now() - t0, len * 60), len * 130) + 1000 : 700;
+            if (S.set.shMode === 'after') draw('speak', gap, k);
+            await rest(gap); if (!live()) return;
+          }
+          if (r.si === L.length - 1) { draw('end'); r.si = 0; return; }
+        }
+      };
+      const move = (d) => { const on = go1.textContent === '멈추기'; r.si = Math.min(Math.max(r.si + d, 0), L.length - 1); on ? play() : stop(); };
+      go1.addEventListener('click', () => go1.textContent === '멈추기' ? stop() : play());
+      const pick = (name, key, opts) => h('fieldset', {}, h('legend', {}, name), opts.map(([v, t]) => {
+        const i = h('input', { type: 'radio', name: key, id: `${key}-${v}`, onchange: () => { S.set = { ...S.set, [key]: v }; save('settings/main', S.set); stop(); } }); i.checked = S.set[key] === v; return h('label', {}, i, h('span', {}, t));
+      }));
+      draw();
+      return [h('div', { class: 'card shadow' }, count, big, ko, state, h('div', { class: 'gap' }, fill), h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => move(-1) }, '앞 문장'), go1, h('button', { type: 'button', onclick: () => move(1) }, '뒤 문장'))),
+        pick('속도', 'shRate', [[0.7, '느리게'], [0.85, '중간'], [1, '보통']]), pick('방식', 'shMode', [['after', '듣고 따라 말하기'], ['with', '겹쳐 말하기']]), pick('문장마다', 'shTimes', [[1, '1번'], [2, '2번'], [3, '3번']])];
+    },
     (r) => { const g = r.lesson.grammar; return [h('h3', {}, g.title), h('div', {}, g.explain), ...g.examples.map((e) => h('div', { class: 'row' }, player(e.ru), h('div', { class: 'ex', style: 'flex:1' }, h('b', { lang: 'ru' }, ru(e.ru)), e.ko)))]; },
     (r) => r.lesson.quiz.map((q, i) => {
       const box = h('div', { class: 'q' });
@@ -220,8 +262,9 @@
       return main.replaceChildren(h('section', { class: 'hero' }, h('div', { class: 'in' }, h('div', {}, h('h1', { lang: 'ru' }, 'Молоде́ц!'), h('p', {}, r.again ? '지난 수업을 다시 봤어요.' : `오늘 공부 끝. ${n}일째 이어가고 있어요.`), r.score != null && h('p', {}, `확인 문제 ${r.lesson.quiz.length}개 중 ${r.score}개를 맞혔어요.`), h('button', { class: 'main', onclick: leave }, '마치기')), art())));
     }
     const [, , title] = STEPS[r.step], back = r.step > (r.review.length ? 0 : 1);
-    main.replaceChildren(h('div', { class: 'bar' }, h('div', {}, h('i', { 'aria-label': `${STEPS.length}단계 중 ${r.step + 1}단계` }, STEPS.map((_, i) => h('span', { class: i < r.step ? 'on' : i === r.step ? 'now' : null }))), h('time', {}, clock(r.sec)), h('button', { onclick: leave }, '나가기'))),
-      h('section', { class: 'step' }, h('h2', {}, title), ...VIEWS[r.step](r), h('div', { class: 'end' }, back ? h('button', { onclick: () => { if (r.step === 2) r.vi = 0; go(r.step - 1); } }, '이전') : h('span'), h('button', { class: r.step > 1 && r.step !== 5 ? 'main' : null, onclick: () => go(r.step + 1) }, r.step === 5 ? '공부 마치기' : r.step < 2 ? '건너뛰기' : '다음'))));
+    main.replaceChildren(h('div', { class: 'bar' }, h('div', {}, h('b', {}, `${r.step + 1} / ${STEPS.length}`), h('time', {}, clock(r.sec)), h('button', { onclick: leave }, '나가기')),
+      h('div', { class: 'tabs' }, STEPS.map(([name], i) => h('button', { type: 'button', class: i < r.step ? 'past' : null, 'aria-current': i === r.step ? 'step' : null, disabled: i === 0 && !r.review.length, onclick: () => i !== r.step && go(i) }, name)))),
+      h('section', { class: 'step' }, h('h2', {}, title), ...VIEWS[r.step](r), h('div', { class: 'end' }, back ? h('button', { onclick: () => go(r.step - 1) }, '이전') : h('span'), h('button', { class: r.step > 1 ? 'main' : null, onclick: () => go(r.step + 1) }, r.step === STEPS.length - 1 ? '공부 마치기' : `${r.step < 2 ? '건너뛰기' : '다음'}: ${STEPS[r.step + 1][0]}`))));
   };
 
   // ---------- 단어장·기록 ----------
@@ -259,7 +302,7 @@
   for (const [k, v] of Object.entries(C.TOPICS)) $('#topic').append(new Option(v, k));
   const fill = () => { for (const k of ['level', 'topic', 'rate']) $('#' + k).value = String(S.set[k]); $('#stress').checked = S.set.stress; };
   $('#open-set').addEventListener('click', () => { fill(); $('#set').showModal(); });
-  $('#set').addEventListener('change', () => { S.set = { level: $('#level').value, topic: $('#topic').value, rate: +$('#rate').value, stress: $('#stress').checked }; if (S.ready) save('settings/main', S.set); S.run ? step() : route(); });
+  $('#set').addEventListener('change', () => { hush(); S.set = { ...S.set, level: $('#level').value, topic: $('#topic').value, rate: +$('#rate').value, stress: $('#stress').checked }; if (S.ready) save('settings/main', S.set); S.run ? step() : route(); });
 
   // ---------- 시작 ----------
   const boot = async () => {
