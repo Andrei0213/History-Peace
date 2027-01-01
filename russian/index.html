@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>아침 러시아어</title>
+<meta name="claude:search" content="A ten-minute morning Russian lesson for a Korean speaker, built from the day's Russian news. The learner reviews saved words, studies new ones, reads and listens to a short retold story, takes a quiz and has a sentence corrected. Cobalt and white with a tea-glass illustration. Also a vocabulary flashcard trainer with spaced repetition and a study log.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;600;800&family=Noto+Sans+KR:wght@400;600;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <b>아침 러시아어</b>
+  <nav>
+    <a href="#today">오늘</a><a href="#words">단어장</a><a href="#log">기록</a>
+    <button id="open-set" type="button">설정</button>
+  </nav>
+</header>
+<main id="main"><section class="hero"><div class="in"><div><h1>아침 러시아어</h1><p>불러오는 중이에요.</p></div></div></section></main>
+<dialog id="set">
+  <form method="dialog">
+    <h2>설정</h2>
+    <label for="level">수준</label><select id="level"></select>
+    <label for="topic">뉴스 주제</label><select id="topic"></select>
+    <label for="rate">읽는 속도</label>
+    <select id="rate"><option value="0.7">아주 천천히</option><option value="0.85">천천히</option><option value="1">보통</option></select>
+    <label class="tick"><input type="checkbox" id="stress"> 강세 부호 보이기</label>
+    <p>수준과 주제는 다음에 만드는 수업부터 적용돼요.</p>
+    <button class="main">닫기</button>
+  </form>
+</dialog>
+<div id="gloss" role="status" hidden></div>
+<div id="toast" role="status" hidden></div>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
